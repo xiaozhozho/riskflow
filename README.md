@@ -1,10 +1,10 @@
-# RiskFlow
+# riskflow
 
-RiskFlow is a Python framework for backtesting credit-risk strategy rules as an execution tree, measuring each node's hit rate, bad-capture rate, lift, and remaining portfolio risk. It helps risk strategy analysts validate rejection, manual-review, and acceptance policies before production rollout, with tabular and visual reporting for business review.
+riskflow backtests credit-risk strategy rules as a tree and summarizes rule-level and portfolio-level risk impact.
 
 ## Business Value
 
-RiskFlow is designed for credit risk strategy analysis and development. It turns a rule set into an auditable tree, evaluates rule-by-rule interception impact, and summarizes whether the overall strategy improves risk separation while controlling rejection volume.
+riskflow helps credit strategy teams evaluate interception, lift, and risk segmentation before production rollout.
 
 The project is especially useful for:
 

@@ -1,5 +1,5 @@
 """
-RiskFlow Global Configuration
+riskflow global configuration
 
 Sensitive credentials are read from environment variables (via .env file),
 non-sensitive configuration is defined as plain constants here.
