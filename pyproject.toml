@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "riskflow"
+version = "2.0.0"
+description = "Risk strategy framework for financial risk control"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "yumi"},
+]
+
+dependencies = [
+    "numpy>=1.23",
+    "pandas>=1.5",
+    "duckdb>=0.8",
+    "treelib>=1.6",
+    "pyecharts>=1.9",
+    "scikit-learn>=1.2",
+    "dtreeviz>=2.0",
+    "tqdm>=4.64",
+    "arrow>=1.2",
+    "python-dotenv>=1.0",
+    "pymysql>=1.0",
+    "psycopg2-binary>=2.9",
+    "sqlalchemy>=2.0",
+    "matplotlib>=3.6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "black>=24.0",
+    "ruff>=0.5",
+]
+
+[tool.setuptools.packages.find]
+include = ["riskflow", "riskflow.*"]
+
+[tool.setuptools.package-dir]
+riskflow = "."
+"riskflow.core" = "core"
+"riskflow.io" = "io"
+"riskflow.utils" = "utils"
+"riskflow.viz" = "viz"
+
+[tool.black]
+line-length = 100
+target-version = ["py310"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
