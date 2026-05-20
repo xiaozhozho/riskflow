@@ -17,38 +17,38 @@ load_dotenv()
 # DolphinDB
 DOLPHINDB_HOST = os.getenv('DOLPHINDB_HOST', 'localhost')
 DOLPHINDB_PORT = int(os.getenv('DOLPHINDB_PORT', 8848))
-DOLPHINDB_USER = os.getenv('DOLPHINDB_USER', 'admin')
-DOLPHINDB_PASSWORD = os.getenv('DOLPHINDB_PASSWORD', '123456')
+DOLPHINDB_USER = os.getenv('DOLPHINDB_USER')
+DOLPHINDB_PASSWORD = os.getenv('DOLPHINDB_PASSWORD')
 
 # MySQL
 MYSQL_HOST = os.getenv('MYSQL_HOST', 'localhost')
 MYSQL_PORT = int(os.getenv('MYSQL_PORT', 3306))
-MYSQL_USER = os.getenv('MYSQL_USER', 'root')
-MYSQL_PASSWORD = os.getenv('MYSQL_PASSWORD', '123456')
-MYSQL_DATABASE = os.getenv('MYSQL_DATABASE', 'pboc')
+MYSQL_USER = os.getenv('MYSQL_USER')
+MYSQL_PASSWORD = os.getenv('MYSQL_PASSWORD')
+MYSQL_DATABASE = os.getenv('MYSQL_DATABASE')
 
 # PostgreSQL
 POSTGRESQL_HOST = os.getenv('POSTGRESQL_HOST', 'localhost')
 POSTGRESQL_PORT = int(os.getenv('POSTGRESQL_PORT', 5432))
-POSTGRESQL_USER = os.getenv('POSTGRESQL_USER', 'postgres')
-POSTGRESQL_PASSWORD = os.getenv('POSTGRESQL_PASSWORD', '123456')
-POSTGRESQL_DATABASE = os.getenv('POSTGRESQL_DATABASE', 'pboc')
+POSTGRESQL_USER = os.getenv('POSTGRESQL_USER')
+POSTGRESQL_PASSWORD = os.getenv('POSTGRESQL_PASSWORD')
+POSTGRESQL_DATABASE = os.getenv('POSTGRESQL_DATABASE')
 
 # Hive
 HIVE_HOST = os.getenv('HIVE_HOST', 'localhost')
 HIVE_PORT = int(os.getenv('HIVE_PORT', 10000))
-HIVE_DATABASE = os.getenv('HIVE_DATABASE', 'default')
-HIVE_USER = os.getenv('HIVE_USER', 'xiaozhouzhou')
-HIVE_PASSWORD = os.getenv('HIVE_PASSWORD', '123456')
+HIVE_DATABASE = os.getenv('HIVE_DATABASE')
+HIVE_USER = os.getenv('HIVE_USER')
+HIVE_PASSWORD = os.getenv('HIVE_PASSWORD')
 HIVE_AUTH = os.getenv('HIVE_AUTH')
 
 # Email
-EMAIL_SERVER = os.getenv('EMAIL_SERVER', 'smtp.qq.com')
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', 465))
-EMAIL_USERNAME = os.getenv('EMAIL_USERNAME', '1031364477@qq.com')
-EMAIL_PASSWORD = os.getenv('EMAIL_PASSWORD', 'brkbgbsqnavzbeba')
-EMAIL_SENDER = os.getenv('EMAIL_SENDER', '1031364477@qq.com')
-EMAIL_RECEIVER = os.getenv('EMAIL_RECEIVER', 'yumi419710@126.com')
+EMAIL_SERVER = os.getenv('EMAIL_SERVER')
+EMAIL_PORT = os.getenv('EMAIL_PORT')
+EMAIL_USERNAME = os.getenv('EMAIL_USERNAME')
+EMAIL_PASSWORD = os.getenv('EMAIL_PASSWORD')
+EMAIL_SENDER = os.getenv('EMAIL_SENDER')
+EMAIL_RECEIVER = os.getenv('EMAIL_RECEIVER')
 
 
 # ============================================================

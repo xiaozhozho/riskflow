@@ -47,10 +47,6 @@ class Database:
         except Exception as exc:
             raise ValueError(f"SQL Error: {sql}") from exc
 
-    def excute_sql(self, sql):
-        """Backward-compatible alias for the misspelled execute method."""
-        return self.execute_sql(sql)
-
     def create_all_orm(self, Base):
         """Create all ORM tables declared on a SQLAlchemy base."""
         Base.metadata.create_all(self.engine)

@@ -85,7 +85,6 @@ class Rule(Node):
         self.expr = expr
         self.sql = sql
         self.type = type
-        self.stats = dict()
         self.input = None
         self.output = None
         self.optb = None
@@ -197,12 +196,12 @@ class Rule(Node):
         """Execute a SQL rule against the node input view."""
         sql = (sql if sql is not None else self.sql).replace("view", str(self.identifier))
         self.input.create(f"{self.identifier}")
-        return self.tree.con.sql(sql)
+        return self.tree.execute_sql(sql)
 
     def run(self):
         """Run this rule node and collect its statistics."""
         if self.identifier == 0:
-            self.input = self.output = self.tree.metaview
+            self.input = self.output = self.tree.get_metaview()
             self.status = 1
         else:
             if self.previous.status == 1:
@@ -234,7 +233,7 @@ class Rule(Node):
 
         output = self.reject if self.type == "reject" else self.output
         expr = (
-            f"count(1) as total, sum({self.tree.metadata.target}) as bad, "
+            f"count(1) as total, sum({self.tree.get_metadata_target()}) as bad, "
             "total-bad as good, bad / total as risk"
         )
         if self.identifier == 0:
@@ -248,17 +247,23 @@ class Rule(Node):
                 self.stats["total"], self.stats["bad"], self.stats["good"], self.stats["risk"] = (
                     output.aggregate(expr).fetchall()[0]
                 )
-                self.stats["lift_benchmark"] = self.stats["risk"] / self.tree.root.stats["risk"]
-                self.stats["match_rate"] = self.stats["total"] / self.tree.root.stats["total"]
-                self.stats["call_rate"] = self.stats["bad"] / self.tree.root.stats["bad"]
+                self.stats["lift_benchmark"] = self.stats["risk"] / self.tree.get_root_stats("risk")
+                self.stats["match_rate"] = self.stats["total"] / self.tree.get_root_total()
+                self.stats["call_rate"] = self.stats["bad"] / self.tree.get_root_bad()
             else:
                 self.stats["total"] = self.stats["bad"] = self.stats["good"] = 0
                 self.stats["match_rate"] = self.stats["call_rate"] = 0
         return 1
 
     def plot(self):
-        """Reserved for future node-level visualization."""
-        pass
+        """No-op; reserved for future node-level visualization."""
+        import warnings
+
+        warnings.warn(
+            "Rule.plot() is deprecated and will be removed in a future version.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     @property
     def __tree_node_data__(self):
@@ -267,15 +272,15 @@ class Rule(Node):
             stat = (
                 f"({self.stats['total']}, {round(self.stats['risk'] * 100, 2)}%)"
                 if self.identifier != 0
-                else f"({self.tree.root.stats['total']}, "
-                f"{round(self.tree.root.stats['risk'] * 100, 2)}%)"
+                else f"({self.tree.get_root_total()}, "
+                f"{round(self.tree.get_root_risk() * 100, 2)}%)"
             )
         else:
             stat = "(null, null)"
 
         text = self.expr if self.expr else self.sql
         name, width, height = set_text_hard(text, DEFAULT_NODE_WIDTH)
-        lift = self.stats.get("risk", 1.0) / self.tree.root.stats.get("risk", 1.0)
+        lift = self.stats.get("risk", 1.0) / self.tree.get_root_risk()
         color = get_color_scale_rgb(lift) if self.status == 1 else DEFAULT_NODE_COLOR
         border_color = get_border_color(self.type)
         data = {

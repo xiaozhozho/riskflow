@@ -3,6 +3,27 @@ import numpy as np
 from typing import Literal
 from ..viz.charts import ELine, EChart
 
+# Explicit dispatch maps replace dynamic getattr string construction
+_DISPATCH_DATA = {
+    "param": "__stat_param_data__",
+    "root": "__stat_root_data__",
+    "reject": "__stat_reject_data__",
+    "accept": "__stat_accept_data__",
+    "manual": "__stat_manual_data__",
+}
+
+_DISPATCH_EDATA = {
+    "reject": "__stat_reject_edata__",
+    "accept": "__stat_accept_edata__",
+    "manual": "__stat_manual_edata__",
+}
+
+_DISPATCH_ECHART = {
+    "reject": "__stat_reject_echart__",
+    "accept": "__stat_accept_echart__",
+    "manual": "__stat_manual_echart__",
+}
+
 
 class Result:
     """Holds all computed result views for a strategy run."""
@@ -17,28 +38,44 @@ class Result:
 
 
 class RuleResult:
-    """Computed metrics and charts for one rule-result category."""
+    """Computed metrics and charts for one rule-result category.
+
+    Computation is deferred: call ``init()`` after construction.
+    """
 
     def __init__(self, strategy, type: str = "reject"):
         self.strategy = strategy
         self.type = type
+        self.data = None
+        self.edata = None
+        self.echarts = None
         self.status = 0
-        self.status = self.init()
 
     def init(self):
-        """Compute result data and optional chart data."""
-        if self.status == 0:
-            data_method = getattr(self, f"__stat_{self.type}_data__")
-            self.data = data_method()
-            if self.type in ("reject", "accept", "manual"):
-                edata_method = getattr(self, f"__stat_{self.type}_edata__")
-                echart_method = getattr(self, f"__stat_{self.type}_echart__")
-                self.edata = edata_method()
-                self.echarts = echart_method()
-            else:
-                self.edata = None
-                self.echarts = None
+        """Compute result data and optional chart data.
+
+        Idempotent: calling again after the first computation is a no-op.
+        """
+        if self.status == 1:
             return 1
+
+        data_method_name = _DISPATCH_DATA.get(self.type)
+        if data_method_name is None:
+            raise ValueError(
+                f"Unknown RuleResult type: '{self.type}'. "
+                f"Supported types: {list(_DISPATCH_DATA.keys())}"
+            )
+        self.data = getattr(self, data_method_name)()
+
+        if self.type in _DISPATCH_ECHART:
+            self.edata = getattr(self, _DISPATCH_EDATA[self.type])()
+            self.echarts = getattr(self, _DISPATCH_ECHART[self.type])()
+        else:
+            self.edata = None
+            self.echarts = None
+
+        self.status = 1
+        return 1
 
     def __stat_rule_data__(self, type: Literal["block", "reject", "accept", "manual"] = "reject"):
         """Aggregate metrics across rule nodes of one type."""
@@ -46,16 +83,26 @@ class RuleResult:
         stats["node_num"] = self.strategy.get_nodes_or_stats(type=type, key=None, func=len)
         stats["total"] = self.strategy.get_nodes_or_stats(type=type, key="total", func=sum)
         stats["bad"] = self.strategy.get_nodes_or_stats(type=type, key="bad", func=sum)
-        stats["risk"] = stats["bad"] / stats["total"]
-        stats["lift"] = stats["risk"] / self.strategy.root.stats["risk"]
-        stats["match_rate"] = stats["total"] / self.strategy.root.stats["total"]
-        stats["call_rate"] = stats["bad"] / self.strategy.root.stats["bad"]
-        stats["ordered"] = sorted(
-            self.strategy.get_nodes_or_stats(type=type),
-            key=lambda node: node.stats["risk"],
-            reverse=True,
-        )
-        stats["risk_change_rate"] = (stats["risk"] / self.strategy.root.stats["risk"]) - 1
+
+        if stats["total"] > 0:
+            stats["risk"] = stats["bad"] / stats["total"]
+            stats["lift"] = stats["risk"] / self.strategy.root.stats["risk"]
+            stats["match_rate"] = stats["total"] / self.strategy.root.stats["total"]
+            stats["call_rate"] = stats["bad"] / self.strategy.root.stats["bad"]
+            stats["risk_change_rate"] = (stats["risk"] / self.strategy.root.stats["risk"]) - 1
+            stats["ordered"] = sorted(
+                self.strategy.get_nodes_or_stats(type=type),
+                key=lambda node: node.stats["risk"],
+                reverse=True,
+            )
+        else:
+            stats["risk"] = 0.0
+            stats["lift"] = 0.0
+            stats["match_rate"] = 0.0
+            stats["call_rate"] = 0.0
+            stats["risk_change_rate"] = -1.0
+            stats["ordered"] = []
+
         return stats
 
     def __stat_rule_edata__(self, type: Literal["block", "reject", "accept", "manual"] = "reject"):

@@ -1,3 +1,4 @@
+import inspect
 import os
 import time
 import logging
@@ -5,15 +6,27 @@ from logging import FileHandler, StreamHandler
 from functools import wraps
 
 
-def get_logger():
-    """Create a package logger with file and console handlers."""
+def get_logger(name=None):
+    """Create a package logger with file and console handlers.
+
+    Args:
+        name: Logger name. If None, detects the caller's module name automatically.
+    """
+    if name is None:
+        try:
+            caller_frame = inspect.stack()[1]
+            caller_module = inspect.getmodule(caller_frame[0])
+            name = caller_module.__name__ if caller_module else "riskflow"
+        except (IndexError, AttributeError):
+            name = "riskflow"
+
     log_dir = os.getenv("RISKFLOW_LOG_DIR", os.path.join(os.getcwd(), "log"))
     os.makedirs(log_dir, exist_ok=True)
 
-    script_name = os.path.splitext(os.path.basename(__file__))[0]
-    log_path = os.path.join(log_dir, f"{script_name}.log")
+    log_name = name.rsplit(".", 1)[-1]
+    log_path = os.path.join(log_dir, f"{log_name}.log")
 
-    logger = logging.getLogger(script_name)
+    logger = logging.getLogger(name)
     logger.setLevel(logging.DEBUG)
 
     if logger.handlers:

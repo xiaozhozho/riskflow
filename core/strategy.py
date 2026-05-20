@@ -45,13 +45,43 @@ class Strategy(Tree):
         self.author = author
         self.status = 0
         self.create_time = datetime.datetime.now()
-        self.logger = get_logger()
+        self.logger = get_logger(__name__)
         self.result = Result(self)
         self.__dict__.update(kwargs)
         self.con = duckdb.connect()
         self.con.register("metaview", self.metadata.data)
         self.metaview = self.con.sql("select * from metaview;")
         self.root = self.create_node(tag="Root", identifier=0, data=None, type="accept")
+
+    # ---- facade methods: encapsulate internal DuckDB / metadata details ----
+
+    def get_root_stats(self, key):
+        """Return a root node statistic by key."""
+        return self.root.stats.get(key)
+
+    def get_root_total(self):
+        """Return root sample total count."""
+        return self.root.stats["total"]
+
+    def get_root_bad(self):
+        """Return root sample bad count."""
+        return self.root.stats["bad"]
+
+    def get_root_risk(self):
+        """Return root sample risk rate."""
+        return self.root.stats.get("risk", 1.0)
+
+    def get_metaview(self):
+        """Return the DuckDB metaview relation for the full sample."""
+        return self.metaview
+
+    def execute_sql(self, sql):
+        """Execute a SQL query against the internal DuckDB connection."""
+        return self.con.sql(sql)
+
+    def get_metadata_target(self):
+        """Return the target column name from metadata."""
+        return self.metadata.target
 
     def copy(self):
         """Return a deep copy of this strategy."""
@@ -101,10 +131,15 @@ class Strategy(Tree):
             raise AttributeError('The strategy has not been fully executed.')
 
         self.result.param = RuleResult(self, type='param')
+        self.result.param.init()
         self.result.root = RuleResult(self, type='root')
+        self.result.root.init()
         self.result.reject = RuleResult(self, type='reject')
+        self.result.reject.init()
         self.result.accept = RuleResult(self, type='accept')
+        self.result.accept.init()
         self.result.manual = RuleResult(self, type='manual')
+        self.result.manual.init()
         return self.result
 
     def get_nodes_or_stats(
@@ -131,11 +166,11 @@ class Strategy(Tree):
 
         chartdata = self.stats['chartdata']
         chartdata.iloc[:, 1:] = chartdata.iloc[:, 1:].map(lambda numeric: round(numeric, 4))
-        self.epage = EPage()
+        page = EPage()
         eline_cumsum = ELine(data=chartdata.get(['Node', 'Risk', 'Proportion']), title='Risk & Proportion', subtitle='')
         eline_node = ELine(data=chartdata.get(['Node', 'Lift-Last', 'Lift-Benchmark']), title='Lift', subtitle='')
-        self.epage.add(eline_cumsum, eline_node)
-        return self.epage
+        page.add(eline_cumsum, eline_node)
+        return page
 
     @property
     def etree(self):
