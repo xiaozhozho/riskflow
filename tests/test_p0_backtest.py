@@ -63,3 +63,78 @@ def test_bad_definition(sample_dataframe):
     y = spec.apply(df)
     assert set(y.dropna().unique()) <= {0, 1}
     assert ((df["dpd"] >= 30) == (y == 1)).all()
+
+
+def test_univariate_woe_iv(sample_dataframe):
+    """WOE/IV table must expose bin stats and a non-negative IV."""
+    import numpy as np
+
+    from riskflow.core.univariate import psi_score, woe_iv_table
+
+    df = sample_dataframe.copy()
+    df["target"] = (df["score"] < 450).astype(int)
+    table = woe_iv_table(df, x="score", y="target", n_bins=5)
+    assert {"bin", "total", "bad", "risk", "woe", "iv_contrib"} <= set(table.columns)
+    assert table.attrs["iv"] >= 0
+    assert table.attrs["ks"] > 0.5
+    assert psi_score(df["score"], df["score"]) < 1e-9
+
+
+def test_model_metrics_signal_vs_noise():
+    """AUC must separate signal from noise; calibration rows must sum."""
+    import numpy as np
+
+    from riskflow.core.model_metrics import calibration_table, classification_metrics
+
+    rng = np.random.default_rng(11)
+    y = rng.choice([0, 1], 500, p=[0.8, 0.2])
+    noise = rng.random(500)
+    signal = np.clip(y + rng.normal(0, 0.3, 500), 0, 1)
+    assert classification_metrics(y, noise)["auc"] == abs(classification_metrics(y, noise)["auc"])
+    assert abs(classification_metrics(y, noise)["auc"] - 0.5) < 0.1
+    assert classification_metrics(y, signal)["auc"] > 0.7
+    cal = calibration_table(y, signal, n_bins=5)
+    assert cal["total"].sum() == 500
+
+
+def test_segment_report_sums(metadata):
+    """Segment totals must reconcile with the sample."""
+    from riskflow.core.segments import segment_report
+
+    df = metadata.data.copy()
+    df["age_band"] = (df["age"] >= 40).map({True: "40+", False: "<40"})
+    report = segment_report(df, segment_cols=["age_band"], target="target", bad=1)
+    assert report["total"].sum() == len(df)
+    assert report["bad"].sum() == (df["target"] == 1).sum()
+
+
+def test_compare_strategies(metadata):
+    """Swap confusion must cover every sample exactly once."""
+    from riskflow.core.compare import compare_strategies
+    from riskflow.core.strategy import Strategy
+
+    def _build(expr):
+        s = Strategy(metadata=metadata, name="c", version="1", author="t")
+        s.create_node(tag="r", identifier=1, parent=0, expr=expr, type="reject")
+        s.run()
+        s.stat()
+        return s
+
+    out = compare_strategies(_build("score < 400"), _build("score < 450"))
+    assert out["confusion"].to_numpy().sum() == len(metadata)
+    assert set(out["delta"]) >= {"reject_rate", "remaining_risk"}
+
+
+def test_profit_scan_monotonic():
+    """Higher cutoffs must not approve more; best cutoff must be feasible."""
+    import numpy as np
+
+    from riskflow.core.profit import best_cutoff, cutoff_scan
+
+    rng = np.random.default_rng(13)
+    y = rng.choice([0, 1], 1000, p=[0.9, 0.1])
+    scores = np.clip(700 - y * 150 + rng.normal(0, 40, 1000), 300, 850)
+    curve = cutoff_scan(y, scores, thresholds=[400, 500, 600])
+    assert curve["approval_rate"].is_monotonic_decreasing
+    best = best_cutoff(y, scores, thresholds=[400, 500, 600])
+    assert best["threshold"] in [400, 500, 600]
