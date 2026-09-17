@@ -1,3 +1,4 @@
+import datetime
 import sys
 import warnings
 import pandas as pd
@@ -26,7 +27,9 @@ class Metadata:
         self.bad = bad
         self.nan = nan
         self.sorted = sorted
+        self.lineage: list[dict] = []
         self.init()
+        self.__record__("init", f"rows={len(self.data)} on={on} by={by} target={target}")
 
     def __len__(self) -> int:
         return len(self.data)
@@ -35,19 +38,19 @@ class Metadata:
         return (
             self.by == other.by
             and self.on == other.on
-            and self.data.columns == other.data.columns
+            and list(self.data.columns) == list(other.data.columns)
             and self.data.shape == other.data.shape
         )
 
     def __hash__(self) -> int:
-        _hashstr_ = str(self.by) + str(self.on) + str(self.data.columns) + str(self.data.shape)
+        _hashstr_ = str(self.by) + str(self.on) + str(list(self.data.columns)) + str(self.data.shape)
         return hash(_hashstr_)
 
     def __sizeof__(self) -> int:
         return sys.getsizeof(self.data)
 
     def __add__(self, data: DataFrame, on: str, by: str | list, sorted=False):
-        self.add(data, on, by, sorted)
+        return self.add(data, on, by, sorted)
 
     def __getitem__(self, key):
         return self.data[key]
@@ -58,43 +61,107 @@ class Metadata:
     def __contains__(self, col):
         return col in self.data.columns
 
+    def __record__(self, op: str, detail: str = "") -> None:
+        """Append one lineage entry for data governance."""
+        self.lineage.append(
+            {
+                "time": datetime.datetime.now().isoformat(timespec="seconds"),
+                "op": op,
+                "detail": detail,
+                "rows": len(self.data) if self.data is not None else 0,
+                "columns": list(self.data.columns) if self.data is not None else [],
+            }
+        )
+
+    def lineage_frame(self) -> DataFrame:
+        """Return the lineage log as a DataFrame."""
+        return pd.DataFrame(self.lineage, columns=["time", "op", "detail", "rows", "columns"])
+
+    def __validate__(self) -> None:
+        """Validate key columns exist before normalizing."""
+        if self.data is None:
+            raise ValueError("Metadata requires a DataFrame, got None.")
+        if not isinstance(self.data, DataFrame):
+            raise ValueError(f"Metadata data must be a DataFrame, got {type(self.data).__name__}.")
+        if self.data.empty:
+            raise ValueError("Metadata requires a non-empty DataFrame.")
+        for label, col in (("on", self.on), ("target", self.target)):
+            if col and col not in self.data.columns:
+                raise ValueError(f"Metadata {label} column {col!r} not in data.")
+        by_keys = [self.by] if isinstance(self.by, str) else list(self.by or [])
+        for key in by_keys:
+            if key and key not in self.data.columns:
+                raise ValueError(f"Metadata by key {key!r} not in data.")
+
     def init(self):
         """Normalize date ordering and configured missing values."""
+        self.__validate__()
         if str(self.data.dtypes[self.on]) != "datetime64[ns]":
-            self.data[self.on] = self.data[self.on].astype("datetime64[ns]")
+            self.data[self.on] = pd.to_datetime(self.data[self.on], errors="raise")
 
         if not self.sorted:
             self.data = self.data.sort_values(self.on)
             self.sorted = True
 
-        if self.nan:
-            self.data = self.data.replace(self.nan, np.nan)
+        if self.nan is not None and self.nan == self.nan:  # guard NaN sentinel
+            try:
+                self.data = self.data.replace(self.nan, np.nan)
+            except (TypeError, ValueError):
+                pass
 
     def copy(self, shell=False):
         """Return a full or shell copy of this metadata object."""
         if not shell:
-            return deepcopy(self)
+            dup = deepcopy(self)
+            dup.lineage = list(self.lineage)
+            return dup
         else:
             data = self.data
             self.data = None
             shell = deepcopy(self)
             self.data = data
+            shell.lineage = list(self.lineage)
             return shell
 
     def replace(self, data):
         """Replace the underlying DataFrame."""
         self.data = data
+        self.sorted = False
+        self.init()
+        self.__record__("replace", f"rows={len(self.data)}")
         return self
+
+    def split_by_time(self, train_end: str, valid_end: str) -> dict[str, "Metadata"]:
+        """Split into train/valid/oot Metadata buckets by the date column."""
+        from .splits import split_by_time as _split
+
+        parts = _split(self.data, self.on, train_end, valid_end)
+        out = {}
+        for kind, frame in parts.items():
+            if frame.empty:
+                raise ValueError(f"split_by_time produced an empty '{kind}' bucket.")
+            dup = self.copy()
+            dup.data = frame.reset_index(drop=True)
+            dup.sorted = True
+            dup.__record__(f"split:{kind}", f"rows={len(frame)}")
+            out[kind] = dup
+        return out
 
     def add(self, data: DataFrame, on: str = None, by: str | list = None, sorted: bool = False, axis=1):
         """Add a DataFrame by column merge or row concatenation."""
         if axis == 1:
             if on is not None:
+                if on not in data.columns:
+                    raise ValueError(f"add() on column {on!r} not in data.")
                 if str(data.dtypes[on]) != "datetime64[ns]":
-                    data[on] = data[on].astype("datetime64[ns]")
+                    data[on] = pd.to_datetime(data[on], errors="raise")
 
                 if not sorted:
                     data = data.sort_values(on)
+            by_keys = [self.by] if isinstance(self.by, str) else list(self.by or [])
+            for key in by_keys:
+                if key and key not in self.data.columns:
+                    raise ValueError(f"add() base missing by key {key!r}.")
             self.data = self.__universal_merge__(data, on, by)
 
         else:
@@ -102,6 +169,7 @@ class Metadata:
             self.data = pd.concat([self.data, data], axis=0)
 
         self.init()
+        self.__record__("add", f"axis={axis} on={on} by={by} rows={len(self.data)}")
         return self
 
     def __universal_merge__(self, data: DataFrame, on: str = None, by: str | list = None):
@@ -111,7 +179,7 @@ class Metadata:
             if isinstance(self.by, str) and isinstance(by, str):
                 _data_ = pd.merge(self.data, data, left_on=self.by, right_on=by)
 
-            elif isinstance(self.by, list) and isinstance(self.by, list):
+            elif isinstance(self.by, list) and isinstance(by, list):
                 _ixs_ = [ix for (ix, value) in enumerate(by) if value is not None]
                 _lby_ = [value for ix, value in enumerate(self.by) if ix in _ixs_]
                 _rby_ = list(filter(lambda col: col, by))
@@ -129,6 +197,7 @@ class Metadata:
                     right_on=on,
                     left_by=self.by,
                     right_by=by,
+                    direction="backward",
                 )
 
             elif isinstance(self.by, list) and isinstance(by, list):
@@ -140,6 +209,7 @@ class Metadata:
                         right_on=on,
                         left_by=self.by,
                         right_by=by,
+                        direction="backward",
                     )
                 elif None in by:
                     _ixs_ = [ix for (ix, value) in enumerate(by) if value is not None]
@@ -152,9 +222,12 @@ class Metadata:
                         right_on=on,
                         left_by=_lby_,
                         right_by=_rby_,
+                        direction="backward",
                     )
                 else:
                     raise ValueError("pd.merge_asof params error!")
+            else:
+                raise ValueError("pd.merge_asof params error!")
 
         __outlen__ = len(_data_)
 
