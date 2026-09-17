@@ -725,7 +725,9 @@ class Strategy(Tree):
 
         if frame.duplicated(subset=keys).any():
             warnings.warn(
-                "decisions() join keys are not unique; duplicates share attribution."
+                "decisions() join keys are not unique; duplicates share attribution.",
+                UserWarning,
+                stacklevel=2,
             )
         frame["_key"] = list(map(tuple, frame[keys].to_numpy()))
         assigned = pd.Series(False, index=frame.index)

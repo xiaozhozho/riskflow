@@ -37,3 +37,17 @@ def test_strategy_diff_detects_change(metadata):
     assert diff["added"] == [2]
     assert diff["removed"] == []
     assert [change["id"] for change in diff["changed"]] == [1]
+
+
+def test_run_registry_round_trip(executed_strategy, tmp_path):
+    """Logged runs must be listed by fingerprint and reloadable."""
+    from riskflow.core.registry import RunRegistry
+
+    registry = RunRegistry(tmp_path / "runs")
+    frame = executed_strategy.result.to_frame()
+    location = registry.log(frame, {"note": "policy review"})
+    assert location.exists()
+    runs = registry.list_runs()
+    assert set(runs["fingerprint"]) == {executed_strategy.fingerprint()}
+    reloaded = registry.load(runs.iloc[0]["run_id"])
+    assert len(reloaded) == len(frame)

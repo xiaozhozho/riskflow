@@ -1,9 +1,10 @@
 import datetime
 import sys
 import warnings
-import pandas as pd
-import numpy as np
 from copy import deepcopy
+
+import numpy as np
+import pandas as pd
 from pandas import DataFrame
 
 
@@ -232,6 +233,10 @@ class Metadata:
         __outlen__ = len(_data_)
 
         if __outlen__ > __inlen__:
-            warnings.warn("The length of the data has increased, and be careful.")
+            warnings.warn(
+                "The length of the data has increased, and be careful.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         return _data_

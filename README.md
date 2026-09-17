@@ -16,10 +16,20 @@ The project is especially useful for:
 
 ## Project Structure
 
-- `core/metadata.py`: Normalizes strategy data, handles time sorting, missing-value replacement, and feature joins.
-- `core/rule.py`: Defines rule nodes, threshold scanning, rule execution, node statistics, and decision-tree assisted rule discovery.
-- `core/strategy.py`: Builds the tree strategy, executes nodes, aggregates results, and exports visual/table summaries.
-- `core/result.py`: Computes strategy-level, root-sample, and rule-node performance metrics.
+- `core/metadata.py`: Validates sample keys, normalizes time ordering, merges features point-in-time, records lineage, splits train/valid/oot.
+- `core/rule.py`: Defines rule nodes (typed `RuleType`), threshold scanning, rule execution, node statistics, and decision-tree assisted rule discovery.
+- `core/strategy.py`: Builds the tree strategy, executes nodes, validates topology, aggregates results, diffs versions, and exports visual/table summaries.
+- `core/result.py`: Typed `NodeMetrics`/`PortfolioSummary`, strategy-level, root-sample, rule-node (incl. block) and decisions-based portfolio metrics.
+- `core/bad_definition.py`: Configurable DPD/MOB bad definitions with exclusions.
+- `core/splits.py`: Time-based train/valid/oot splitting for out-of-time validation.
+- `core/univariate.py`: Quantile binning, WOE/IV, KS, PSI single-variable analysis.
+- `core/model_metrics.py`: KS/AUC/Gini/PR-AUC/Brier and calibration tables.
+- `core/segments.py`: Risk breakdowns by segment dimensions.
+- `core/compare.py`: Champion-challenger swap matrix and portfolio deltas.
+- `core/profit.py`: Cutoff scan with approval/bad-rate/profit tradeoff.
+- `core/registry.py`: File-backed run registry (CSV + JSON) keyed by run id.
+- `core/metrics.py` / `core/groups.py`: Shared pure portfolio math (Wilson intervals, decisions attribution).
+- `enums.py`: `RuleType` / `ResultKind` / `SplitKind` with string coercion helpers.
 - `viz/charts.py`: Wraps pyecharts components for line, bar, table, map, funnel, and tree visualizations.
 - `io/database.py`: Provides MySQL and PostgreSQL helpers for SQL reads, writes, and ORM table creation.
 - `utils/`: Shared logging, timing, formatting, merge, and color helpers.

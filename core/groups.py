@@ -13,8 +13,6 @@ def portfolio_groups_from_decisions(decisions, data, by_keys: list[str], target:
         target: bad-indicator column name.
         bad: value in ``target`` counting as bad.
     """
-    import pandas as pd
-
     if decisions is None or decisions.empty:
         return {}
     if not by_keys:

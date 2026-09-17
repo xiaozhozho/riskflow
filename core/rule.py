@@ -1,9 +1,10 @@
+from typing import Literal
+
 import dtreeviz
 import pandas as pd
 from sklearn.tree import DecisionTreeClassifier
 from tqdm import tqdm
 from treelib.node import Node
-from typing import Literal
 
 from ..config import DEFAULT_NODE_COLOR, DEFAULT_NODE_WIDTH, MAX_PERCENT, MIN_SAMPLE
 from ..enums import RuleType, coerce_rule_type

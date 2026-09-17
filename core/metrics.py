@@ -43,13 +43,16 @@ def aggregate_portfolio(
     root_total = int(root_total or 0)
     root_bad = int(root_bad or 0)
     root_risk = safe_div(root_bad, root_total)
-    get = lambda key: groups.get(key, (0, 0))
 
-    reject_total, reject_bad = (int(get("reject")[0]), int(get("reject")[1]))
-    manual_total, manual_bad = (int(get("manual")[0]), int(get("manual")[1]))
-    block_total, block_bad = (int(get("block")[0]), int(get("block")[1]))
-    accept_total, accept_bad = (int(get("accept")[0]), int(get("accept")[1]))
-    remain_total, remain_bad = (int(get("root")[0]), int(get("root")[1]))
+    def _group(key):
+        total, bad = groups.get(key, (0, 0))
+        return int(total), int(bad)
+
+    reject_total, reject_bad = _group("reject")
+    manual_total, manual_bad = _group("manual")
+    block_total, block_bad = _group("block")
+    accept_total, accept_bad = _group("accept")
+    remain_total, remain_bad = _group("root")
 
     intercepted_bad = reject_bad + manual_bad + block_bad
     remaining_total = remain_total + accept_total

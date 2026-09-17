@@ -67,8 +67,6 @@ def test_bad_definition(sample_dataframe):
 
 def test_univariate_woe_iv(sample_dataframe):
     """WOE/IV table must expose bin stats and a non-negative IV."""
-    import numpy as np
-
     from riskflow.core.univariate import psi_score, woe_iv_table
 
     df = sample_dataframe.copy()
