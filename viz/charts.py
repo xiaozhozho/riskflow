@@ -17,7 +17,6 @@ class EChart(object):
 
     def init(self):
         CurrentConfig.NOTEBOOK_TYPE = NotebookType.JUPYTER_LAB
-        CurrentConfig.ONLINE_HOST
         self.chart.load_javascript()
         return self
 

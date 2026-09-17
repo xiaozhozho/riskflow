@@ -27,10 +27,11 @@ class Database:
         self.password = password
         self.database = database
 
-    def select_by_sql(self, sql):
-        """Run a SQL query and return a DataFrame."""
-        data = pd.io.sql.read_sql(text(sql), con=self.conn)
-        return data
+    def select_by_sql(self, sql, chunksize=None):
+        """Run a SQL query and return a DataFrame (or an iterator when chunked)."""
+        if chunksize is None:
+            return pd.io.sql.read_sql(text(sql), con=self.conn)
+        return pd.io.sql.read_sql(text(sql), con=self.conn, chunksize=chunksize)
 
     def insert_to_table(self, data, table_name, index=False, create=False):
         """Insert a DataFrame into a database table."""
@@ -50,6 +51,31 @@ class Database:
     def create_all_orm(self, Base):
         """Create all ORM tables declared on a SQLAlchemy base."""
         Base.metadata.create_all(self.engine)
+
+    def close(self):
+        """Dispose connections held by this helper."""
+        for attr in ("conn", "connection"):
+            handle = getattr(self, attr, None)
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+        engine = getattr(self, "engine", None)
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:
+                pass
+
+    def __enter__(self):
+        """Enable ``with MySQL(...) as db`` usage."""
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        """Close connections on context exit."""
+        self.close()
+        return False
 
 
 class MySQL(Database):

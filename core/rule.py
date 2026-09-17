@@ -2,10 +2,11 @@ import dtreeviz
 import pandas as pd
 from sklearn.tree import DecisionTreeClassifier
 from tqdm import tqdm
-from treelib import Node
+from treelib.node import Node
 from typing import Literal
 
-from ..config import DEFAULT_NODE_COLOR, DEFAULT_NODE_WIDTH
+from ..config import DEFAULT_NODE_COLOR, DEFAULT_NODE_WIDTH, MAX_PERCENT, MIN_SAMPLE
+from ..enums import RuleType, coerce_rule_type
 from ..utils.helpers import get_border_color, get_color_scale_rgb, set_text_hard
 from ..viz.charts import ELine
 
@@ -18,7 +19,13 @@ class Threshold:
         self.sign = sign
         self.x = ""
         self.y = ""
-        self.data = None
+        self.data: pd.DataFrame | None = None
+
+    def __require_data__(self) -> pd.DataFrame:
+        """Return the prepared frame, raising when no feature has been fitted."""
+        if self.data is None:
+            raise AttributeError("Threshold not prepared: call fit(x, y) or pass x and y.")
+        return self.data
 
     def plot(self):
         """Render the fitted threshold chart in a notebook."""
@@ -26,6 +33,9 @@ class Threshold:
 
     def stat(self, threshold, sign: int = 1):
         """Calculate risk and sample share at one threshold."""
+        return self.__scan_row__(threshold, sign=sign)[:4]
+
+    def __scan_row__(self, threshold, sign: int = 1):
         if sign > 0:
             expr = f"`{self.x}`>={threshold}"
         elif sign < 0:
@@ -33,35 +43,112 @@ class Threshold:
         else:
             raise ValueError("The param sign not be equal to zero!")
 
-        stats = self.data.query(expr)[self.y].agg(["mean", "count"])
-        return sign, threshold, stats["mean"], stats["count"] / len(self.data)
+        data = self.__require_data__()
+        stats = data.query(expr)[self.y].agg(["mean", "count"])
+        return sign, threshold, stats["mean"], stats["count"] / len(data), int(stats["count"])
+
+    def __scan_frame__(self, sign: int | None = None, progress: bool = False) -> pd.DataFrame:
+        """Scan every candidate threshold and return one row of metrics per threshold."""
+        sign = sign if sign is not None else self.sign
+        rows = [
+            self.__scan_row__(threshold, sign=sign)
+            for threshold in tqdm(self.thresholds, ncols=60, colour="green", disable=not progress)
+        ]
+        data = pd.DataFrame(rows, columns=["sign", "threshold", "risk", "percent", "count"])
+        data["bad"] = data["risk"] * data["count"]
+        source = self.__require_data__()
+        total_bad = source[self.y].sum()
+        benchmark = source[self.y].mean()
+        data["bad_capture"] = data["bad"] / total_bad if total_bad else 0.0
+        data["lift"] = data["risk"] / benchmark if benchmark else 0.0
+        return data
 
     @property
-    def thresholds(self):
-        """Return candidate thresholds for the configured feature."""
-        uniques = self.data[self.x].unique()
-        start, end = self.data[self.x].min(), self.data[self.x].max()
+    def thresholds(self) -> list:
+        """Return candidate thresholds for the configured feature.
+
+        Thresholds are cut points strictly inside the observed range.
+        """
+        data = self.__require_data__()
+        uniques = data[self.x].unique()
+        start, end = data[self.x].min(), data[self.x].max()
         if len(uniques) >= self.bins:
-            thresholds = range(start + self.bins, end, (end - start) // self.bins)
+            step = (end - start) / self.bins
+            thresholds = [start + step * i for i in range(1, self.bins)]
         else:
             thresholds = sorted(uniques)[1:-1]
         return thresholds
 
-    def fit(self, x: str, y: str, sign: int = None):
+    def fit(self, x: str, y: str, sign: int | None = None, progress: bool = False):
         """Fit threshold statistics for one feature and target."""
         sign = sign if sign is not None else self.sign
         self.x, self.y = x, y
         self.data = self.node.input.df().get([x, y])
 
-        chart_data = {"Threshold": [], "Risk": [], "Percent": []}
-        for threshold in tqdm(self.thresholds, ncols=60, colour="green"):
-            stats = self.stat(threshold, sign=sign)
-            chart_data["Threshold"].append(stats[1])
-            chart_data["Risk"].append(stats[2])
-            chart_data["Percent"].append(stats[3])
-
-        self.chart = ELine(pd.DataFrame(chart_data), title=f"{self.x}", subtitle="")
+        data = self.__scan_frame__(sign=sign, progress=progress)
+        chart_data = data.get(["threshold", "risk", "percent"])
+        chart_data.columns = ["Threshold", "Risk", "Percent"]
+        self.chart = ELine(data=chart_data, title=f"{self.x}", subtitle="")
         return self
+
+    def best(
+        self,
+        x: str | None = None,
+        y: str | None = None,
+        sign: int | None = None,
+        objective: Literal["risk", "lift", "bad_capture"] = "bad_capture",
+        max_percent: float = MAX_PERCENT,
+        min_sample: int = MIN_SAMPLE,
+    ) -> dict | None:
+        """Select the best threshold under sample-size and interception constraints.
+
+        Args:
+            objective: metric to maximize: ``risk``, ``lift`` or ``bad_capture``.
+            max_percent: maximum share of samples the rule may intercept.
+            min_sample: minimum number of intercepted samples for a sound estimate.
+
+        Returns:
+            The selected threshold with its metrics, or ``None`` when no candidate
+            satisfies both constraints.
+        """
+        if objective not in ("risk", "lift", "bad_capture"):
+            raise ValueError(
+                f"Invalid objective: {objective}. Must be one of risk, lift, bad_capture."
+            )
+        if x is not None and y is not None:
+            self.x, self.y = x, y
+            self.data = self.node.input.df().get([x, y])
+        if self.data is None:
+            raise AttributeError("Threshold not prepared: call fit(x, y) or pass x and y.")
+
+        data = self.__scan_frame__(sign=sign)
+        feasible = data[(data["count"] >= min_sample) & (data["percent"] <= max_percent)]
+        if feasible.empty:
+            logger = getattr(getattr(getattr(self, "node", None), "tree", None), "logger", None)
+            if logger is not None:
+                logger.warning(
+                    "No threshold satisfies min_sample=%s and max_percent=%s on '%s'.",
+                    min_sample,
+                    max_percent,
+                    self.x,
+                )
+            return None
+
+        row = feasible.loc[feasible[objective].idxmax()]
+        return {
+            "threshold": row["threshold"],
+            "sign": int(row["sign"]),
+            "objective": objective,
+            "objective_value": row[objective],
+            "risk": row["risk"],
+            "lift": row["lift"],
+            "count": int(row["count"]),
+            "bad": row["bad"],
+            "percent": row["percent"],
+            "bad_capture": row["bad_capture"],
+            "min_sample": min_sample,
+            "max_percent": max_percent,
+        }
 
 
 class Rule(Node):
@@ -74,9 +161,9 @@ class Rule(Node):
         expanded=True,
         data=None,
         tree=None,
-        expr: str = None,
-        sql: str = None,
-        type: Literal["block", "reject", "accept", "manual"] = "reject",
+        expr: str | None = None,
+        sql: str | None = None,
+        type: Literal["block", "reject", "accept", "manual"] | RuleType = "reject",
         **kwargs,
     ):
         super().__init__(tag, identifier, expanded, data)
@@ -84,7 +171,7 @@ class Rule(Node):
         self.tree = tree
         self.expr = expr
         self.sql = sql
-        self.type = type
+        self.type = coerce_rule_type(type)
         self.input = None
         self.output = None
         self.optb = None
@@ -106,9 +193,9 @@ class Rule(Node):
         self,
         parent=None,
         tag=None,
-        expr: str = None,
-        sql: str = None,
-        type: Literal["block", "reject", "accept", "manual"] = "reject",
+        expr: str | None = None,
+        sql: str | None = None,
+        type: Literal["block", "reject", "accept", "manual"] | RuleType = "reject",
         **kwargs,
     ):
         """Add a rule node after this node and return the next chain node."""
@@ -161,9 +248,9 @@ class Rule(Node):
 
     def detect(
         self,
-        feature: list = None,
-        target: str = None,
-        class_name: list = None,
+        feature: list | None = None,
+        target: str | None = None,
+        class_name: list | None = None,
         model=None,
         **kwargs,
     ):
@@ -187,12 +274,12 @@ class Rule(Node):
         )
         return dtree.view()
 
-    def filter(self, expr: str = None):
+    def filter(self, expr: str | None = None):
         """Apply a DuckDB filter expression to the node input."""
         expr = expr if expr is not None else self.expr
         return self.input.filter(expr)
 
-    def execute(self, sql: str = None):
+    def execute(self, sql: str | None = None):
         """Execute a SQL rule against the node input view."""
         sql = (sql if sql is not None else self.sql).replace("view", str(self.identifier))
         self.input.create(f"{self.identifier}")
@@ -219,7 +306,7 @@ class Rule(Node):
         self.status = self.__stat__()
         return self.status
 
-    def __run__(self, expr: str = None, sql: str = None):
+    def __run__(self, expr: str | None = None, sql: str | None = None):
         if expr is not None:
             return self.filter(expr)
         elif sql is not None:
@@ -252,7 +339,10 @@ class Rule(Node):
                 self.stats["call_rate"] = self.stats["bad"] / self.tree.get_root_bad()
             else:
                 self.stats["total"] = self.stats["bad"] = self.stats["good"] = 0
+                self.stats["risk"] = self.stats["lift_benchmark"] = 0.0
                 self.stats["match_rate"] = self.stats["call_rate"] = 0
+
+        self.stats["reliable"] = self.stats["total"] >= self.tree.get_min_sample()
         return 1
 
     def plot(self):
