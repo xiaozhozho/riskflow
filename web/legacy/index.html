@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0d243d" />
+    <title>RiskFlow · 策略回测工作台</title>
+    <link rel="stylesheet" href="/static/styles.css?v=20261018-4" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/" aria-label="RiskFlow 首页">
+          <span class="brand-mark">RF</span>
+          <span class="brand-copy">
+            <span class="brand-title">RiskFlow</span>
+            <span class="brand-subtitle">Credit policy intelligence</span>
+          </span>
+        </a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <div class="breadcrumb">
+          <span>策略工作台</span>
+          <span class="breadcrumb-slash">/</span>
+          <strong id="header-policy-name">策略草稿</strong>
+          <span id="header-policy-id" class="breadcrumb-meta">--</span>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span id="sample-status" class="status status-muted" role="status">样本加载中</span>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <div class="user-chip">
+          <span class="user-avatar">SA</span>
+          <span class="user-copy">
+            <strong>策略分析师</strong>
+            <small>Risk strategy</small>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-shell">
+      <aside class="sidebar">
+        <section class="side-card policy-control">
+          <div class="panel-heading">
+            <div>
+              <div class="eyebrow">POLICY CONTROL</div>
+              <h2>策略草稿</h2>
+              <p class="side-subtitle">编辑规则、验证口径并运行回测。</p>
+            </div>
+            <button id="new-draft" class="icon-button" title="新建草稿" aria-label="新建草稿">
+              +
+            </button>
+          </div>
+          <label class="field-label" for="draft-select">当前草稿</label>
+          <select id="draft-select" class="select"></select>
+          <div class="draft-meta">
+            <span id="draft-version" class="meta-chip">--</span>
+            <span id="draft-revision" class="meta-chip">revision --</span>
+            <span id="draft-status" class="status-dot">draft</span>
+          </div>
+          <div class="sidebar-actions">
+            <button id="run-button" class="button button-primary button-run">
+              <span>运行回测</span>
+            </button>
+            <button id="validate-button" class="button button-secondary">校验策略</button>
+            <button id="save-button" class="button button-secondary">保存草稿</button>
+            <button id="freeze-button" class="button button-quiet">冻结版本</button>
+          </div>
+          <label class="field-label" for="split-select">回测样本</label>
+          <select id="split-select" class="select select-compact">
+            <option value="all">全样本</option>
+            <option value="train">训练集 train</option>
+            <option value="valid">验证集 valid</option>
+            <option value="oot">时间外样本 oot</option>
+          </select>
+        </section>
+
+        <section class="side-card sample-card">
+          <div class="section-title">
+            <div>
+              <div class="eyebrow">SAMPLE PROFILE</div>
+              <h2>数据样本</h2>
+            </div>
+            <span id="sample-health" class="health-label"
+              ><span class="health-dot"></span>样本就绪</span
+            >
+          </div>
+          <div class="sample-name">Risk test wide table</div>
+          <div class="sample-stats">
+            <div class="sample-stat">
+              <strong id="profile-rows">--</strong>
+              <span>申请样本</span>
+            </div>
+            <div class="sample-stat">
+              <strong id="profile-bad-rate">--</strong>
+              <span>坏客户占比</span>
+            </div>
+          </div>
+          <div id="profile-window" class="sample-window">表现窗口加载中</div>
+        </section>
+
+        <section class="side-card tree-card">
+          <div class="section-title">
+            <div>
+              <div class="eyebrow">POLICY TREE</div>
+              <h2>策略树</h2>
+            </div>
+            <button id="add-node" class="text-button">新增规则</button>
+          </div>
+          <div class="tree-summary">
+            <span id="sidebar-rule-count">-- 条规则</span>
+            <span>拖拽调整层级</span>
+          </div>
+          <div id="policy-tree" class="policy-tree empty-state">加载策略中…</div>
+        </section>
+
+        <div
+          id="validation-box"
+          class="validation-box hidden"
+          role="status"
+          aria-live="polite"
+        ></div>
+      </aside>
+
+      <section class="workspace">
+        <div class="workspace-header">
+          <div class="workspace-title-group">
+            <div class="eyebrow">POLICY WORKBENCH</div>
+            <h1 id="workspace-title">策略规则编辑</h1>
+            <p class="workspace-subtitle">把策略意图变成可验证、可回测、可审计的规则。</p>
+          </div>
+          <div class="workspace-status-group">
+            <div id="run-status" class="run-status" role="status" aria-live="polite">
+              <span class="run-status-dot"></span>
+              尚未运行回测
+            </div>
+            <div class="workflow-rail" aria-label="策略工作流进度">
+              <span class="workflow-step is-active" data-step="draft"><b>01</b> 编辑</span>
+              <span class="workflow-line" aria-hidden="true"></span>
+              <span class="workflow-step" data-step="validate"><b>02</b> 校验</span>
+              <span class="workflow-line" aria-hidden="true"></span>
+              <span class="workflow-step" data-step="run"><b>03</b> 回测</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="editor-grid">
+          <section class="card editor-card">
+            <div class="card-heading editor-heading">
+              <div>
+                <div class="eyebrow">RULE INSPECTOR</div>
+                <h2 id="node-heading">选择一个节点</h2>
+                <p class="card-subtitle">
+                  点击左侧策略树中的节点进行编辑。节点身份与执行顺序分开管理。
+                </p>
+              </div>
+              <span id="node-action-badge" class="action-badge">--</span>
+            </div>
+
+            <form id="node-form" class="node-form">
+              <input id="node-id" type="hidden" />
+              <div class="form-section">
+                <div class="form-section-heading">
+                  <span class="section-index">01</span>
+                  <div>
+                    <h3>节点身份</h3>
+                    <p>名称、动作和执行顺序共同描述一条可解释规则。</p>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label class="field">
+                    <span class="field-label">规则名称</span>
+                    <input id="node-tag" class="input" placeholder="例如：低分拦截" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">动作</span>
+                    <select id="node-action" class="select">
+                      <option value="reject">拒绝 reject</option>
+                      <option value="block">阻断 block</option>
+                      <option value="manual">人工复核 manual</option>
+                      <option value="accept">通过 accept</option>
+                      <option value="pass">继续 pass</option>
+                    </select>
+                  </label>
+                  <label class="field field-short">
+                    <span class="field-label">执行顺序</span>
+                    <input id="node-order" class="input" type="number" step="10" />
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label class="field field-wide">
+                    <span class="field-label">父节点</span>
+                    <select id="node-parent" class="select"></select>
+                  </label>
+                  <label class="field field-wide">
+                    <span class="field-label">原因码</span>
+                    <input id="node-reason" class="input" placeholder="例如：R_LOW_SCORE" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-section">
+                <div class="form-section-heading">
+                  <span class="section-index">02</span>
+                  <div>
+                    <h3>执行逻辑</h3>
+                    <p>条件只使用申请时点可见字段，避免将贷后结果带入策略。</p>
+                  </div>
+                </div>
+                <div class="condition-panel">
+                  <div class="condition-heading">
+                    <span>结构化条件</span>
+                    <span class="tiny muted">SAFE · APPLICATION TIME</span>
+                  </div>
+                  <div class="form-row">
+                    <label class="field field-wide">
+                      <span class="field-label">字段</span>
+                      <select id="condition-field" class="select"></select>
+                    </label>
+                    <label class="field field-short">
+                      <span class="field-label">比较</span>
+                      <select id="condition-operator" class="select">
+                        <option value="lt">小于 &lt;</option>
+                        <option value="le">小于等于 &lt;=</option>
+                        <option value="gt">大于 &gt;</option>
+                        <option value="ge">大于等于 &gt;=</option>
+                        <option value="eq">等于 =</option>
+                        <option value="ne">不等于 !=</option>
+                        <option value="in">属于 in</option>
+                        <option value="is_null">为空</option>
+                        <option value="not_null">不为空</option>
+                      </select>
+                    </label>
+                    <label class="field field-short">
+                      <span class="field-label">值</span>
+                      <input id="condition-value" class="input" placeholder="数值或列表" />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <span class="field-label"
+                      >条件 JSON <span class="field-hint">支持 all / any</span></span
+                    >
+                    <textarea
+                      id="condition-json"
+                      class="textarea code-textarea"
+                      rows="4"
+                    ></textarea>
+                  </label>
+                  <label class="field">
+                    <span class="field-label"
+                      >高级表达式 <span class="field-hint">可选，后端沙箱校验</span></span
+                    >
+                    <input id="node-expr" class="input" placeholder="例如：score < 600" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-actions">
+                <button type="button" id="apply-node" class="button button-primary">
+                  应用节点修改
+                </button>
+                <button type="button" id="select-parent" class="button button-secondary">
+                  设为根级节点
+                </button>
+                <button type="button" id="delete-node" class="button button-danger">
+                  删除节点
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <aside class="card agent-card">
+            <div class="agent-glow" aria-hidden="true"></div>
+            <div class="card-heading agent-heading">
+              <div>
+                <div class="eyebrow eyebrow-light">AGENT COPILOT</div>
+                <h2>策略助手</h2>
+              </div>
+              <span class="agent-ready"><span class="agent-dot"></span>在线</span>
+            </div>
+            <p class="agent-intro">
+              用自然语言描述规则或回测要求。助手先给出变更提案，确认后才会修改草稿。
+            </p>
+            <div class="agent-context">
+              <div>
+                <span class="agent-context-label">当前上下文</span>
+                <strong id="agent-context-name">策略草稿</strong>
+              </div>
+              <span id="agent-context-count" class="agent-context-count">-- 条规则</span>
+            </div>
+            <div id="agent-messages" class="agent-messages">
+              <div class="agent-empty">
+                告诉我你想调整什么。例如：“新增规则：人行征信评分低于 420 且 3 个月查询次数大于
+                3，拒绝”
+              </div>
+            </div>
+            <div class="prompt-chips" aria-label="Agent 建议指令">
+              <button type="button" data-prompt="新增规则：贷记卡使用率高于 0.9，拒绝">
+                新增高使用率规则
+              </button>
+              <button type="button" data-prompt="新增规则：人行征信评分低于 600，拒绝">
+                新增低分规则
+              </button>
+              <button type="button" data-prompt="按 OOT 回测">运行 OOT 回测</button>
+            </div>
+            <form id="agent-form" class="agent-form">
+              <label class="sr-only" for="agent-input">描述策略调整要求</label>
+              <textarea
+                id="agent-input"
+                class="textarea agent-input"
+                rows="3"
+                placeholder="描述你想调整的策略或回测要求…"
+              ></textarea>
+              <button class="button button-agent" type="submit">发送指令</button>
+            </form>
+            <p class="agent-footnote">所有变更均可回溯到对话、草稿 revision 与回测 run。</p>
+          </aside>
+        </div>
+
+        <section class="results-section">
+          <div class="section-heading results-heading">
+            <div>
+              <div class="eyebrow">BACKTEST EVIDENCE</div>
+              <h2>回测结果</h2>
+              <p>以组合指标、节点贡献和稳定性证据支持策略评审。</p>
+            </div>
+            <div class="results-actions">
+              <a
+                id="report-link"
+                class="button button-secondary hidden"
+                target="_blank"
+                rel="noreferrer"
+                >打开报告</a
+              >
+              <button id="approve-button" class="button button-secondary hidden">记录审批</button>
+              <button id="refresh-results" class="button button-quiet">刷新结果</button>
+            </div>
+          </div>
+          <div id="result-empty" class="empty-panel">
+            <div class="empty-kicker">NO BACKTEST YET</div>
+            <h3>下一步，运行一次可复核的回测</h3>
+            <p>
+              先确认草稿已保存，再选择一个样本切分。完成后，这里会出现组合指标、规则贡献和稳定性图表。
+            </p>
+            <div class="empty-flow">
+              <span><b>01</b> 保存草稿</span>
+              <span><b>02</b> 校验规则</span>
+              <span><b>03</b> 查看证据</span>
+            </div>
+          </div>
+          <div id="result-content" class="hidden">
+            <div id="metric-cards" class="metric-grid"></div>
+            <div class="chart-grid">
+              <div class="chart-card">
+                <div class="chart-heading">
+                  <h3>决策分布</h3>
+                  <span>决策流</span>
+                </div>
+                <div id="decision-chart" class="chart"></div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-heading">
+                  <h3>节点风险</h3>
+                  <span>命中与坏账率</span>
+                </div>
+                <div id="node-chart" class="chart"></div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-heading">
+                  <h3>累计坏账捕获</h3>
+                  <span>规则顺序</span>
+                </div>
+                <div id="cumulative-chart" class="chart"></div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-heading">
+                  <h3>月度稳定性</h3>
+                  <span>通过率与坏账率</span>
+                </div>
+                <div id="monthly-chart" class="chart"></div>
+              </div>
+            </div>
+            <div id="node-table-wrap" class="table-card"></div>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <script src="/assets/echarts.min.js"></script>
+    <script src="/static/app.js?v=20261018-4"></script>
+  </body>
+</html>

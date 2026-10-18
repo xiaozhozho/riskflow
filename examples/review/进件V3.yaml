@@ -1,0 +1,25 @@
+name: 进件V3
+version: '20260917'
+author: policy
+min_sample: 30
+nodes:
+- id: 1
+  parent: 0
+  tag: 低分拦截
+  type: reject
+  expr: score < 400
+- id: 10
+  parent: 0
+  tag: 黑名单阻断
+  type: block
+  expr: score >= 450 and score < 470
+- id: 2
+  parent: 1
+  tag: 次低分拦截
+  type: reject
+  expr: score >= 400 and score < 450
+- id: 20
+  parent: 0
+  tag: 其余通过
+  type: accept
+  expr: score >= 470

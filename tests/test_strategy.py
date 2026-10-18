@@ -13,6 +13,7 @@ def test_epage_is_a_property(executed_strategy):
 
     # The property descriptor should live on the class, not the instance
     from riskflow.core.strategy import Strategy
+
     assert isinstance(Strategy.__dict__["epage"], property)
 
 

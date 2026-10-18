@@ -1,0 +1,7 @@
+file: echarts.min.js
+version: 5.5.1
+upstream: https://registry.npmmirror.com/echarts/5.5.1/files/dist/echarts.min.js
+vendored: 2026-09-17
+size: 1030855
+sha256: e84270bd0cd5bdf60fefc26d00c2a391cb2e81f4d26a7a9ee16185a54773a3cf
+purpose: offline-first rendering for JupyterLab (no CDN)

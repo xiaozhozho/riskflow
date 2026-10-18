@@ -1,11 +1,12 @@
 """Verify config has no hardcoded credential defaults."""
-import os
+
 import ast
+import os
 
 
 def _parse_env_calls():
     """Parse config.py and return {key: arg_count} for every os.getenv call."""
-    config_path = os.path.join(os.path.dirname(__file__), "..", "config.py")
+    config_path = os.path.join(os.path.dirname(__file__), "..", "riskflow", "config.py")
     with open(config_path) as f:
         source = f.read()
 

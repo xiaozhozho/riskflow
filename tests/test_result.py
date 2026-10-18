@@ -26,6 +26,7 @@ def test_rule_result_init_idempotent(executed_strategy):
 def test_rule_result_invalid_type_raises():
     """An unknown RuleResult type should raise ValueError, not AttributeError."""
     import pytest
+
     from riskflow.core.result import RuleResult
 
     rr = RuleResult(None, type="invalid_type")

@@ -22,4 +22,21 @@ dist/
 log/
 *.log
 
+# Generated local test/application databases
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/backups/
+data/uploads/
+data/bootstrap_admin.txt
+
+# Frontend dependencies and generated build output
+web/node_modules/
+web/dist/
+
+# Notebook checkpoints and generated example reports
+.ipynb_checkpoints/
+examples/review/*.html
+
 .DS_Store
+.local/agent-work/

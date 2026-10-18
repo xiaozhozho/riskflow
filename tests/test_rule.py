@@ -13,6 +13,7 @@ def test_rule_stats_is_single_dict():
 def test_rule_plot_emits_deprecation_warning():
     """Rule.plot() should emit DeprecationWarning."""
     import warnings
+
     from riskflow.core.rule import Rule
 
     r = Rule(tag="test", identifier=1, expr="score < 500")

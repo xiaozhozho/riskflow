@@ -35,9 +35,7 @@ def test_metadata_lineage_and_split(metadata):
     """add() must record lineage; split_by_time sizes must sum to total."""
     import pandas as pd
 
-    extra = pd.DataFrame(
-        {"user_id": metadata.data["user_id"], "extra_feat": 1.0}
-    )
+    extra = pd.DataFrame({"user_id": metadata.data["user_id"], "extra_feat": 1.0})
     before = len(metadata.lineage)
     metadata.add(extra, by="user_id")
     assert len(metadata.lineage) > before

@@ -7,6 +7,7 @@ def test_get_logger_returns_logger():
 
     logger = get_logger()
     import logging
+
     assert isinstance(logger, logging.Logger)
 
 
@@ -24,6 +25,4 @@ def test_get_logger_caller_detection():
 
     logger = get_logger()
     # With caller detection, the logger name should not be "logging" (the old bug)
-    assert logger.name != "logging", (
-        "get_logger() should detect caller, not use __file__"
-    )
+    assert logger.name != "logging", "get_logger() should detect caller, not use __file__"

@@ -1,0 +1,140 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 33% 95%;
+    --foreground: 215 47% 15%;
+    --card: 0 0% 100%;
+    --card-foreground: 215 47% 15%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 215 47% 15%;
+    --primary: 184 81% 29%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 207 54% 97%;
+    --secondary-foreground: 212 30% 29%;
+    --muted: 207 43% 96%;
+    --muted-foreground: 211 16% 45%;
+    --accent: 177 50% 93%;
+    --accent-foreground: 184 81% 29%;
+    --destructive: 350 43% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 209 36% 90%;
+    --input: 209 36% 90%;
+    --ring: 183 72% 38%;
+    --radius: 1rem;
+    --navy: 212 68% 13%;
+    --risk: 350 43% 51%;
+    --risk-soft: 350 56% 96%;
+    --review: 38 78% 36%;
+    --review-soft: 38 100% 94%;
+    --pass: 158 54% 31%;
+    --pass-soft: 145 54% 94%;
+    --chart-grid: #edf2f6;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    min-width: 320px;
+  }
+
+  body {
+    @apply min-h-screen bg-background text-foreground antialiased;
+    font-family:
+      "SF Pro Display", "Aptos", "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    font-feature-settings:
+      "tnum" 1,
+      "ss01" 1;
+    background-image:
+      radial-gradient(ellipse 820px 420px at 82% -8%, hsl(var(--primary) / 0.12), transparent 68%),
+      radial-gradient(ellipse 680px 440px at 0% 32%, hsl(var(--navy) / 0.05), transparent 70%),
+      linear-gradient(180deg, #f8fafc 0%, hsl(var(--background)) 42%, #eaf0f6 100%);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    color: hsl(var(--primary-foreground));
+    background: hsl(var(--primary) / 0.85);
+  }
+}
+
+@layer components {
+  .app-topbar {
+    background:
+      radial-gradient(circle at 74% -60%, rgb(45 179 185 / 0.32), transparent 32%),
+      linear-gradient(112deg, #071a2d 0%, #0d2b47 54%, #0d4d5d 100%);
+  }
+
+  .agent-surface {
+    background:
+      linear-gradient(rgb(255 255 255 / 0.025) 1px, transparent 1px) 0 0 / 100% 24px,
+      radial-gradient(circle at 90% 5%, rgb(50 201 197 / 0.18), transparent 32%),
+      linear-gradient(150deg, #0b1d33 0%, #0d3149 58%, #0f5360 100%);
+  }
+
+  .metric-rail {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .metric-rail::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 3px;
+    background: hsl(var(--muted-foreground) / 0.45);
+  }
+
+  .metric-rail.primary::before {
+    background: hsl(var(--primary));
+  }
+
+  .metric-rail.good::before {
+    background: hsl(var(--pass));
+  }
+
+  .metric-rail.risk::before {
+    background: hsl(var(--risk));
+  }
+
+  .metric-rail.warning::before {
+    background: hsl(var(--review));
+  }
+
+  .tree-guide {
+    border-left: 1px solid hsl(var(--border));
+  }
+
+  .code-field {
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    font-feature-settings: normal;
+  }
+
+  .agent-input {
+    @apply border-white/15 bg-white/[0.08] text-white placeholder:text-white/35 focus-visible:border-white/40 focus-visible:ring-white/10;
+  }
+
+  .agent-select-trigger {
+    @apply border-white/15 bg-white/[0.07] text-white;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 999px;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
