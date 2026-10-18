@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from riskflow.adapters.data.loaders import validate_table_name
+from riskflow.domain.dataset import default_field_mapping, default_label_spec
 
 
 def _now() -> str:
@@ -51,6 +52,11 @@ class DatasetStore:
         visibility: str,
         source_name: str = "",
         dataset_id: str | None = None,
+        field_mapping: dict[str, str] | None = None,
+        label_spec: dict[str, Any] | None = None,
+        sensitive_columns: list[str] | None = None,
+        contract_status: str = "draft",
+        team_id: str | None = None,
     ) -> dict[str, Any]:
         dataset_id = dataset_id or f"data_{uuid.uuid4().hex[:12]}"
         now = _now()
@@ -61,8 +67,9 @@ class DatasetStore:
                     (id, owner_user_id, name, format, original_filename,
                      storage_path, normalized_path, source_name,
                      checksum_sha256, size_bytes, visibility, status,
-                     created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?)
+                     field_mapping_json, label_spec_json, sensitive_columns_json,
+                     contract_status, team_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     dataset_id,
@@ -76,6 +83,11 @@ class DatasetStore:
                     checksum_sha256,
                     int(size_bytes),
                     visibility,
+                    _json(field_mapping or default_field_mapping()),
+                    _json(label_spec or default_label_spec()),
+                    _json(sensitive_columns or []),
+                    contract_status,
+                    team_id,
                     now,
                     now,
                 ),
@@ -91,7 +103,9 @@ class DatasetStore:
                 SET status = 'ready', row_count = ?, column_count = ?,
                     source_name = ?, available_sources_json = ?,
                     normalized_table = ?, schema_json = ?, profile_json = ?,
-                    quality_json = ?, error_message = NULL, updated_at = ?
+                    quality_json = ?, field_mapping_json = ?,
+                    label_spec_json = ?, sensitive_columns_json = ?,
+                    auto_generated_json = ?, error_message = NULL, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -103,6 +117,10 @@ class DatasetStore:
                     _json(result.get("fields", [])),
                     _json(profile),
                     _json(result.get("quality", {})),
+                    _json(result.get("field_mapping", default_field_mapping())),
+                    _json(result.get("label_spec", default_label_spec())),
+                    _json(result.get("sensitive_columns", [])),
+                    _json(result.get("auto_generated", [])),
                     _now(),
                     dataset_id,
                 ),
@@ -144,6 +162,12 @@ class DatasetStore:
         visibility: str | None = None,
         source_name: str | None = None,
         status: str | None = None,
+        label_spec: dict[str, Any] | None = None,
+        field_mapping: dict[str, str] | None = None,
+        sensitive_columns: list[str] | None = None,
+        contract_status: str | None = None,
+        contract_confirmed_by_user_id: str | None = None,
+        team_id: str | None = None,
     ) -> dict[str, Any]:
         fields: list[str] = []
         values: list[Any] = []
@@ -161,6 +185,29 @@ class DatasetStore:
         if status is not None:
             fields.append("status = ?")
             values.append(status)
+        if team_id is not None:
+            fields.append("team_id = ?")
+            values.append(team_id)
+        if label_spec is not None:
+            fields.append("label_spec_json = ?")
+            values.append(_json(label_spec))
+        if field_mapping is not None:
+            fields.append("field_mapping_json = ?")
+            values.append(_json(field_mapping))
+        if sensitive_columns is not None:
+            fields.append("sensitive_columns_json = ?")
+            values.append(_json(sensitive_columns))
+        if contract_status is not None:
+            fields.append("contract_status = ?")
+            values.append(contract_status)
+            if contract_status == "confirmed":
+                fields.extend(
+                    [
+                        "contract_confirmed_at = ?",
+                        "contract_confirmed_by_user_id = ?",
+                    ]
+                )
+                values.extend([_now(), contract_confirmed_by_user_id])
         if not fields:
             return self.get(dataset_id)
         fields.append("updated_at = ?")
@@ -208,6 +255,16 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
     record["schema"] = json.loads(record.pop("schema_json") or "[]")
     record["profile"] = json.loads(record.pop("profile_json") or "{}")
     record["quality"] = json.loads(record.pop("quality_json") or "{}")
+    record["label_spec"] = {
+        **default_label_spec(),
+        **json.loads(record.pop("label_spec_json") or "{}"),
+    }
+    record["field_mapping"] = {
+        **default_field_mapping(),
+        **json.loads(record.pop("field_mapping_json") or "{}"),
+    }
+    record["sensitive_columns"] = json.loads(record.pop("sensitive_columns_json") or "[]")
+    record["auto_generated"] = json.loads(record.pop("auto_generated_json") or "[]")
     return record
 
 

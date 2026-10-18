@@ -88,6 +88,8 @@ def test_policy_editor_backtest_and_report(tmp_path, monkeypatch) -> None:
     assert report.status_code == 200
     assert "RiskFlow" in report.text
     assert "剩余坏账率" in report.text
+    assert "95% CI" in report.text
+    assert run["result"]["manifest"]["metric_version"] in report.text
 
     approval = client.post(
         f"/api/v1/backtests/{run['id']}/approve",
@@ -99,6 +101,8 @@ def test_policy_editor_backtest_and_report(tmp_path, monkeypatch) -> None:
     )
     assert approval.status_code == 200
     assert approval.json()["decision"] == "approved"
+    assert approval.json()["reviewer"] == "系统管理员"
+    assert approval.json()["reviewer_user_id"]
     history = client.get(f"/api/v1/backtests/{run['id']}/approvals")
     assert history.status_code == 200
     assert len(history.json()["approvals"]) == 1

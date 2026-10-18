@@ -17,6 +17,8 @@ class UserCreateDTO(BaseModel):
     username: str = Field(min_length=3, max_length=100)
     display_name: str = Field(min_length=1, max_length=100)
     role: Literal["admin", "business"] = "business"
+    can_review: bool = False
+    can_view_sensitive: bool = False
     temporary_password: str = Field(min_length=1, max_length=200)
 
 
@@ -24,6 +26,8 @@ class UserUpdateDTO(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
     role: Literal["admin", "business"] | None = None
     status: Literal["active", "disabled"] | None = None
+    can_review: bool | None = None
+    can_view_sensitive: bool | None = None
 
 
 class ResetPasswordDTO(BaseModel):
@@ -55,6 +59,8 @@ def create_user(
             username=payload.username,
             display_name=payload.display_name,
             role=payload.role,
+            can_review=payload.can_review,
+            can_view_sensitive=payload.can_view_sensitive,
             temporary_password=payload.temporary_password,
             ip_address=_ip(request),
         )
@@ -77,6 +83,8 @@ def update_user(
             display_name=payload.display_name,
             role=payload.role,
             status=payload.status,
+            can_review=payload.can_review,
+            can_view_sensitive=payload.can_view_sensitive,
             ip_address=_ip(request),
         )
     except KeyError as error:

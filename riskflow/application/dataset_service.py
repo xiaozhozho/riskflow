@@ -14,7 +14,7 @@ from riskflow.adapters.persistence.dataset_store import (
     public_dataset,
 )
 from riskflow.application.access_policy import can_edit, can_view
-from riskflow.domain.dataset import detect_dataset_format
+from riskflow.domain.dataset import default_field_mapping, default_label_spec, detect_dataset_format
 
 
 class DatasetService:
@@ -68,6 +68,10 @@ class DatasetService:
         name: str,
         visibility: str = "private",
         source_name: str = "",
+        field_mapping: dict[str, str] | None = None,
+        label_spec: dict[str, Any] | None = None,
+        sensitive_columns: list[str] | None = None,
+        team_id: str | None = None,
         ip_address: str = "",
     ) -> dict[str, Any]:
         if visibility not in {"private", "shared"}:
@@ -92,6 +96,10 @@ class DatasetService:
             size_bytes=size,
             visibility=visibility,
             source_name=source_name,
+            field_mapping=field_mapping,
+            label_spec=label_spec,
+            sensitive_columns=sensitive_columns,
+            team_id=team_id,
         )
         try:
             result = process_dataset(
@@ -100,6 +108,9 @@ class DatasetService:
                 format_name=format_name.value,
                 source_name=source_name,
                 timeout=float(os.getenv("RISKFLOW_INGEST_TIMEOUT_SECONDS", "120")),
+                field_mapping=field_mapping or default_field_mapping(),
+                label_spec=label_spec or default_label_spec(),
+                sensitive_columns=sensitive_columns or [],
             )
             result["source_name"] = source_name or (
                 result.get("available_sources", [""])[0] if result.get("available_sources") else ""
@@ -136,6 +147,11 @@ class DatasetService:
         name: str | None = None,
         visibility: str | None = None,
         source_name: str | None = None,
+        label_spec: dict[str, Any] | None = None,
+        field_mapping: dict[str, str] | None = None,
+        sensitive_columns: list[str] | None = None,
+        confirm_contract: bool = False,
+        team_id: str | None = None,
         ip_address: str = "",
     ) -> dict[str, Any]:
         record = self.store.get(dataset_id)
@@ -143,13 +159,25 @@ class DatasetService:
             raise KeyError(f"Unknown dataset: {dataset_id}")
         if not can_edit(user, record):
             raise PermissionError("Dataset is read-only")
-        reparse = source_name is not None and source_name != record["source_name"]
+        reparse = (source_name is not None and source_name != record["source_name"]) or (
+            field_mapping is not None and field_mapping != record["field_mapping"]
+        )
+        if confirm_contract:
+            spec = label_spec or record["label_spec"] or default_label_spec()
+            if not str(spec.get("definition", "")).strip():
+                raise ValueError("确认口径前必须填写标签定义")
         updated = self.store.update_metadata(
             dataset_id,
             name=name,
             visibility=visibility,
             source_name=source_name,
             status="processing" if reparse else None,
+            label_spec=label_spec,
+            field_mapping=field_mapping,
+            sensitive_columns=sensitive_columns,
+            contract_status="confirmed" if confirm_contract else None,
+            contract_confirmed_by_user_id=user["id"],
+            team_id=team_id,
         )
         if reparse:
             try:
@@ -159,8 +187,22 @@ class DatasetService:
                     format_name=updated["format"],
                     source_name=source_name,
                     timeout=float(os.getenv("RISKFLOW_INGEST_TIMEOUT_SECONDS", "120")),
+                    field_mapping=field_mapping or updated["field_mapping"],
+                    label_spec=label_spec or updated["label_spec"],
+                    sensitive_columns=(
+                        sensitive_columns
+                        if sensitive_columns is not None
+                        else updated["sensitive_columns"]
+                    ),
                 )
-                result["source_name"] = source_name
+                result["source_name"] = source_name or updated["source_name"]
+                result["field_mapping"] = field_mapping or updated["field_mapping"]
+                result["label_spec"] = label_spec or updated["label_spec"]
+                result["sensitive_columns"] = (
+                    sensitive_columns
+                    if sensitive_columns is not None
+                    else updated["sensitive_columns"]
+                )
                 updated = self.store.mark_ready(dataset_id, result)
             except Exception as error:
                 updated = self.store.mark_error(dataset_id, str(error))
@@ -170,7 +212,11 @@ class DatasetService:
             action="dataset.update",
             entity_type="dataset",
             entity_id=dataset_id,
-            details={"visibility": visibility, "reparsed": reparse},
+            details={
+                "visibility": visibility,
+                "reparsed": reparse,
+                "contract_confirmed": confirm_contract,
+            },
             ip_address=ip_address,
         )
         return public_dataset(updated)
@@ -196,8 +242,18 @@ class DatasetService:
         return public_dataset(deleted)
 
     def preview(self, user: dict[str, Any], dataset_id: str, limit: int = 20) -> dict[str, Any]:
-        self.get(user, dataset_id)
-        return {"rows": self.store.preview(dataset_id, limit)}
+        _, dataset = self.get(user, dataset_id)
+        rows = self.store.preview(dataset_id, limit)
+        can_unmask = (
+            user["role"] == "admin"
+            or dataset["owner_user_id"] == user["id"]
+            or bool(user.get("can_view_sensitive"))
+        )
+        sensitive_columns = [] if can_unmask else dataset.get("sensitive_columns", [])
+        return {
+            "rows": _mask_rows(rows, sensitive_columns),
+            "masked_columns": sensitive_columns,
+        }
 
     def fields(self, user: dict[str, Any], dataset_id: str) -> list[dict[str, Any]]:
         _, record = self.get(user, dataset_id)
@@ -229,6 +285,9 @@ class DatasetService:
             visibility="shared",
             source_name="risk_wide_table",
             dataset_id="risk_test_wide",
+            contract_status="confirmed",
+            label_spec=default_label_spec(),
+            field_mapping=default_field_mapping(),
         )
         return public_dataset(
             self.store.mark_ready(
@@ -261,3 +320,31 @@ def _write_upload(stream: BinaryIO, target: Path, max_bytes: int) -> tuple[str, 
             hasher.update(chunk)
             output.write(chunk)
     return hasher.hexdigest(), size
+
+
+def _mask_rows(rows: list[dict[str, Any]], columns: list[str]) -> list[dict[str, Any]]:
+    """Mask configured sensitive columns while preserving null values."""
+    if not columns:
+        return rows
+    masked = []
+    for row in rows:
+        item = dict(row)
+        for column in columns:
+            if column not in item or item[column] is None:
+                continue
+            item[column] = _mask_value(column, item[column])
+        masked.append(item)
+    return masked
+
+
+def _mask_value(column: str, value: Any) -> str:
+    text = str(value)
+    lowered = column.casefold()
+    if "phone" in lowered or "mobile" in lowered:
+        return text[:3] + "****" + text[-4:] if len(text) >= 7 else "***"
+    if "name" in lowered:
+        return text[:1] + "*" * max(1, len(text) - 1)
+    if "email" in lowered and "@" in text:
+        local, domain = text.split("@", 1)
+        return f"{local[:1]}***@{domain}"
+    return text[:3] + "***" + text[-2:] if len(text) > 5 else "***"

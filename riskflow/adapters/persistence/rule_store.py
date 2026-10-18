@@ -9,6 +9,14 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from riskflow.domain.policy import normalize_node_type
+
+
+def _storage_action(node_type: str) -> str:
+    """Map branch to the legacy pass slot allowed by the existing schema."""
+    canonical = normalize_node_type(node_type).value
+    return "pass" if canonical == "branch" else canonical
+
 
 def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -16,6 +24,7 @@ def _now() -> str:
 
 def _decode(row: sqlite3.Row) -> dict[str, Any]:
     record = dict(row)
+    record["node_type"] = normalize_node_type(record.pop("action")).value
     record["condition"] = json.loads(record.pop("condition_json"))
     record["tags"] = json.loads(record.pop("tags_json") or "[]")
     return record
@@ -43,12 +52,13 @@ class RuleStore:
         name: str,
         description: str,
         category: str,
-        action: str,
+        node_type: str,
         condition: dict[str, Any],
         expr: str | None,
         reason_code: str,
         tags: list[str],
         visibility: str,
+        team_id: str | None = None,
     ) -> dict[str, Any]:
         rule_id = f"rule_{uuid.uuid4().hex[:12]}"
         now = _now()
@@ -58,8 +68,8 @@ class RuleStore:
                 INSERT INTO rule_library
                     (id, owner_user_id, name, description, category, action,
                      condition_json, expr, reason_code, tags_json, visibility,
-                     status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                     team_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
                 """,
                 (
                     rule_id,
@@ -67,12 +77,13 @@ class RuleStore:
                     name,
                     description,
                     category,
-                    action,
+                    _storage_action(node_type),
                     json.dumps(condition, ensure_ascii=False, sort_keys=True),
                     expr,
                     reason_code,
                     json.dumps(tags, ensure_ascii=False),
                     visibility,
+                    team_id,
                     now,
                     now,
                 ),
@@ -101,12 +112,13 @@ class RuleStore:
         name: str | None = None,
         description: str | None = None,
         category: str | None = None,
-        action: str | None = None,
+        node_type: str | None = None,
         condition: dict[str, Any] | None = None,
         expr: str | None = None,
         reason_code: str | None = None,
         tags: list[str] | None = None,
         visibility: str | None = None,
+        team_id: str | None = None,
     ) -> dict[str, Any]:
         fields: list[str] = []
         values: list[Any] = []
@@ -114,10 +126,11 @@ class RuleStore:
             "name": name,
             "description": description,
             "category": category,
-            "action": action,
+            "action": _storage_action(node_type) if node_type is not None else None,
             "expr": expr,
             "reason_code": reason_code,
             "visibility": visibility,
+            "team_id": team_id,
         }
         for column, value in mapping.items():
             if value is not None:

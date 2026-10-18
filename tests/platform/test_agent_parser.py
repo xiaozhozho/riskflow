@@ -3,7 +3,7 @@
 from riskflow.agent.parser import parse_add_rule, parse_split, parse_update_rule
 
 
-def test_parse_add_rule_maps_chinese_alias_and_action() -> None:
+def test_parse_add_rule_maps_chinese_alias_and_node_type() -> None:
     operation = parse_add_rule(
         "新增规则：贷记卡使用率高于 0.8，拒绝",
         {
@@ -14,7 +14,7 @@ def test_parse_add_rule_maps_chinese_alias_and_action() -> None:
     )
     assert operation is not None
     assert operation["op"] == "add_node"
-    assert operation["node"]["action"] == "reject"
+    assert operation["node"]["node_type"] == "block"
     assert operation["node"]["condition"]["field"] == "credit_card_utilization"
     assert operation["node"]["condition"]["operator"] == "gt"
     assert operation["node"]["condition"]["value"] == 0.8
@@ -49,7 +49,7 @@ def test_parse_update_rule_changes_existing_threshold() -> None:
             {
                 "id": "n_low_score",
                 "tag": "低征信评分拦截",
-                "action": "reject",
+                "node_type": "block",
                 "condition": {
                     "field": "pboc_credit_score",
                     "operator": "lt",

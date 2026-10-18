@@ -10,7 +10,7 @@ from riskflow.application.dataset_registry import DatasetRegistry
 from riskflow.application.store import AppStore
 from riskflow.domain.backtest import BacktestConfig
 from riskflow.domain.policy import PolicySpec
-from riskflow.engine import evaluate_policy
+from riskflow.engine import ENGINE_VERSION, METRIC_VERSION, evaluate_policy
 from riskflow.worker import BacktestWorker
 
 
@@ -120,6 +120,12 @@ class BacktestService:
                     ).hexdigest(),
                     "sample_id": run["sample_id"],
                     "sample_sha256": reader.snapshot_hash(),
+                    "engine_version": ENGINE_VERSION,
+                    "metric_version": METRIC_VERSION,
+                    "report_schema_version": "1.0",
+                    "dataset_contract_status": reader.metadata.get("contract_status", "confirmed"),
+                    "dataset_version": int(reader.metadata.get("data_version", 1)),
+                    "label_spec": reader.metadata.get("label_spec", {}),
                     "config": run["config"],
                 },
                 "policy": policy.to_dict(),

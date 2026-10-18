@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from riskflow.domain.policy import normalize_node_type
 from riskflow.interfaces.api.dependencies import get_context, require_ready_user
 
 router = APIRouter(prefix="/api/v1/rules", tags=["rules"])
@@ -17,30 +18,77 @@ class RuleCreateDTO(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=1000)
     category: str = Field(default="通用", max_length=60)
-    action: Literal["accept", "reject", "block", "manual", "pass"]
+    node_type: Literal["accept", "block", "manual", "branch"] = "block"
     condition: dict[str, Any] = Field(default_factory=dict)
     expr: str | None = None
     reason_code: str = Field(default="", max_length=100)
     tags: list[str] = Field(default_factory=list, max_length=20)
     visibility: Literal["private", "shared"] = "private"
+    team_id: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_legacy_type(cls, value: Any) -> Any:
+        """Accept legacy action payloads while exposing one node type field."""
+        if not isinstance(value, dict):
+            return value
+        payload = dict(value)
+        try:
+            payload["node_type"] = normalize_node_type(
+                payload.get("node_type"),
+                payload.get("action", payload.get("type")),
+            ).value
+        except ValueError:
+            return payload
+        payload.pop("action", None)
+        payload.pop("type", None)
+        return payload
 
 
 class RuleUpdateDTO(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=1000)
     category: str | None = Field(default=None, max_length=60)
-    action: Literal["accept", "reject", "block", "manual", "pass"] | None = None
+    node_type: Literal["accept", "block", "manual", "branch"] | None = None
     condition: dict[str, Any] | None = None
     expr: str | None = None
     reason_code: str | None = Field(default=None, max_length=100)
     tags: list[str] | None = Field(default=None, max_length=20)
     visibility: Literal["private", "shared"] | None = None
+    team_id: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_legacy_type(cls, value: Any) -> Any:
+        """Accept legacy action payloads while exposing one node type field."""
+        if not isinstance(value, dict):
+            return value
+        payload = dict(value)
+        if "action" not in payload and "type" not in payload:
+            return payload
+        try:
+            payload["node_type"] = normalize_node_type(
+                payload.get("node_type"),
+                payload.get("action", payload.get("type")),
+            ).value
+        except ValueError:
+            return payload
+        payload.pop("action", None)
+        payload.pop("type", None)
+        return payload
 
 
 class InsertRuleDTO(BaseModel):
     rule_id: str
     parent_id: str | None = None
     order: int = 0
+
+
+class RuleImpactDTO(BaseModel):
+    dataset_id: str
+    split: Literal["all", "train", "valid", "oot"] = "oot"
+    min_sample: int = 30
+    draft_id: str | None = None
 
 
 def _ip(request: Request) -> str:
@@ -84,6 +132,30 @@ def get_rule(
         return context.rules.get_visible(user, rule_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/{rule_id}/impact")
+def rule_impact(
+    rule_id: str,
+    payload: RuleImpactDTO,
+    context: Any = Depends(get_context),
+    user: dict[str, Any] = Depends(require_ready_user),
+) -> dict[str, Any]:
+    try:
+        return context.rule_impact.analyze(
+            user=user,
+            rule_id=rule_id,
+            dataset_id=payload.dataset_id,
+            split=payload.split,
+            min_sample=payload.min_sample,
+            draft_id=payload.draft_id,
+        )
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.patch("/{rule_id}")

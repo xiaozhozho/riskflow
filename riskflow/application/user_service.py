@@ -38,6 +38,8 @@ class UserService:
             display_name="系统管理员",
             password_hash=hash_password(password),
             role="admin",
+            can_review=True,
+            can_view_sensitive=True,
             must_change_password=True,
         )
 
@@ -51,6 +53,8 @@ class UserService:
         username: str,
         display_name: str,
         role: str,
+        can_review: bool = False,
+        can_view_sensitive: bool = False,
         temporary_password: str,
         ip_address: str = "",
     ) -> dict[str, Any]:
@@ -64,6 +68,8 @@ class UserService:
             display_name=display_name,
             password_hash=hash_password(temporary_password),
             role=role,
+            can_review=can_review,
+            can_view_sensitive=can_view_sensitive,
             must_change_password=True,
         )
         user.pop("password_hash", None)
@@ -85,6 +91,8 @@ class UserService:
         display_name: str | None = None,
         role: str | None = None,
         status: str | None = None,
+        can_review: bool | None = None,
+        can_view_sensitive: bool | None = None,
         ip_address: str = "",
     ) -> dict[str, Any]:
         target = self.identity.get_user_by_id(user_id)
@@ -104,6 +112,8 @@ class UserService:
             display_name=display_name,
             role=role,
             status=status,
+            can_review=can_review,
+            can_view_sensitive=can_view_sensitive,
         )
         if disabling:
             self.identity.revoke_user_sessions(user_id)
@@ -116,6 +126,8 @@ class UserService:
                 "role": role,
                 "status": status,
                 "display_name": display_name,
+                "can_review": can_review,
+                "can_view_sensitive": can_view_sensitive,
             },
             ip_address=ip_address,
         )

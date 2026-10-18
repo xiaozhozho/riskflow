@@ -6,7 +6,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from riskflow.domain.policy import PolicyAction, PolicySpec, RuleNode, ValidationIssue
+from riskflow.domain.policy import (
+    PolicyNodeType,
+    PolicySpec,
+    RuleNode,
+    ValidationIssue,
+    link_funnel_nodes,
+    validate_leaf_structure,
+)
 
 SUPPORTED_OPERATORS = {
     "eq",
@@ -46,7 +53,8 @@ class CompiledPlan:
                 "order": index,
                 "node_id": node.id,
                 "tag": node.tag,
-                "action": node.action.value,
+                "node_type": node.node_type.value,
+                "next_id": node.next_id,
                 "parent_id": node.parent_id,
                 "reason_code": node.reason_code,
             }
@@ -189,6 +197,8 @@ def compile_policy(
     """
     if not isinstance(policy, PolicySpec):
         policy = PolicySpec.from_dict(policy)
+    else:
+        link_funnel_nodes(policy.nodes)
     column_set = set(columns or [])
     issues: list[ValidationIssue] = []
     warnings: list[ValidationIssue] = []
@@ -204,12 +214,12 @@ def compile_policy(
                 )
             )
         node_map[node.id] = node
-        if not node.condition and not node.expr:
+        if node.node_type != PolicyNodeType.BRANCH and not node.condition and not node.expr:
             issues.append(
                 ValidationIssue(
                     code="RULE_EMPTY",
                     severity="error",
-                    message="规则必须包含结构化条件或表达式。",
+                    message="ACCEPT/BLOCK/MANUAL 节点必须包含结构化条件或表达式。",
                     node_ids=[node.id],
                 )
             )
@@ -240,7 +250,6 @@ def compile_policy(
                     node_ids=[node.id],
                 )
             )
-
     # Cycle detection and terminal-node checks.
     for node in policy.nodes:
         seen = set()
@@ -261,17 +270,7 @@ def compile_policy(
             if parent is None:
                 break
             cursor = parent
-        if node.action in (PolicyAction.ACCEPT, PolicyAction.MANUAL):
-            children = [child for child in policy.nodes if child.parent_id == node.id]
-            if children:
-                issues.append(
-                    ValidationIssue(
-                        code="TERMINAL_HAS_CHILDREN",
-                        severity="error",
-                        message="ACCEPT/MANUAL 节点必须是叶子节点。",
-                        node_ids=[node.id] + [child.id for child in children],
-                    )
-                )
+    issues.extend(validate_leaf_structure(policy))
 
     children: dict[str | None, list[RuleNode]] = {}
     for node in policy.nodes:

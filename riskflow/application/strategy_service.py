@@ -64,6 +64,7 @@ class StrategyService:
         version: str,
         in_library: bool,
         visibility: str,
+        team_id: str | None = None,
         ip_address: str = "",
     ) -> dict[str, Any]:
         _validate_version(version)
@@ -90,6 +91,7 @@ class StrategyService:
             source_revision=draft.revision,
             created_by_user_id=user["id"],
             created_by_name=user["display_name"],
+            team_id=team_id,
         )
         self.audit.record(
             actor_user_id=user["id"],

@@ -74,6 +74,8 @@ def test_rule_crud_and_shared_access(tmp_path, monkeypatch) -> None:
     other = _business_client(admin, admin.app, "other")
 
     private = admin.post("/api/v1/rules", json=_rule_payload()).json()
+    assert private["node_type"] == "block"
+    assert "action" not in private
     assert other.get(f"/api/v1/rules/{private['id']}").status_code == 404
 
     shared_payload = _rule_payload("shared")
@@ -118,3 +120,24 @@ def test_insert_rule_copies_new_node(tmp_path, monkeypatch) -> None:
     assert inserted["note"].startswith(f"rule_library:{rule['id']}")
     unchanged = admin.get(f"/api/v1/rules/{rule['id']}").json()
     assert unchanged["name"] == rule["name"]
+
+
+def test_branch_rule_can_be_reused_from_library(tmp_path, monkeypatch) -> None:
+    """A branch routing template is a first-class library node type."""
+    admin, _ = _admin_client(tmp_path, monkeypatch)
+    response = admin.post(
+        "/api/v1/rules",
+        json={
+            "name": "年龄分类路由",
+            "description": "按年龄区间分类",
+            "category": "客群分层",
+            "node_type": "branch",
+            "condition": {"field": "age", "operator": "lt", "value": 18},
+            "reason_code": "BRANCH_AGE",
+            "tags": ["年龄"],
+            "visibility": "private",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["node_type"] == "branch"

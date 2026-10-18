@@ -1445,7 +1445,7 @@ class RuleLibraryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=1000)
     category: str = Field(default="通用", max_length=60)
-    action: Literal["accept", "reject", "block", "manual", "pass"]
+    node_type: Literal["accept", "block", "manual"]
     condition: dict[str, Any] = Field(min_length=1)
     expr: str | None = None
     reason_code: str = ""

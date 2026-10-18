@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from riskflow.domain.dataset import DatasetFormat
+from riskflow.domain.dataset import CANONICAL_FIELD_ALIASES, DatasetFormat
 
 
 class DatasetLoader(Protocol):
@@ -108,26 +108,47 @@ def build_loader(format_name: str | DatasetFormat) -> DatasetLoader:
     return LOADERS[normalized]
 
 
-def normalize_credit_frame(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
+def normalize_credit_frame(
+    frame: pd.DataFrame,
+    field_mapping: dict[str, str] | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Normalize a credit-risk wide table for the deterministic engine."""
-    if "Y" not in frame.columns:
-        raise ValueError("数据集必须包含目标列 Y")
     normalized = frame.copy()
+    auto_generated: list[str] = []
+    mapping = field_mapping or {}
+    for semantic_name, source_column in mapping.items():
+        canonical = CANONICAL_FIELD_ALIASES.get(semantic_name, semantic_name)
+        if not source_column:
+            continue
+        if source_column not in normalized.columns:
+            if source_column == canonical:
+                continue
+            raise ValueError(f"字段映射源列不存在: {source_column}")
+        if source_column != canonical:
+            if canonical in normalized.columns:
+                raise ValueError(f"目标列 {canonical} 与映射列 {source_column} 同时存在")
+            normalized = normalized.rename(columns={source_column: canonical})
+    if "Y" not in normalized.columns:
+        raise ValueError("数据集必须包含目标列 Y，或提供 target 字段映射")
     normalized["Y"] = pd.to_numeric(normalized["Y"], errors="coerce")
     if "customer_id" not in normalized.columns:
         normalized["customer_id"] = [f"row_{index:08d}" for index in range(1, len(normalized) + 1)]
+        auto_generated.append("customer_id")
     if "application_date" in normalized.columns:
         normalized["application_date"] = pd.to_datetime(
             normalized["application_date"], errors="coerce"
         )
     if "sample_split" not in normalized.columns:
         normalized = assign_time_splits(normalized)
+        auto_generated.append("sample_split")
     normalized["sample_split"] = normalized["sample_split"].astype(str).str.lower()
     if "application_date" in normalized.columns and "vintage_month" not in normalized.columns:
         normalized["vintage_month"] = normalized["application_date"].dt.strftime("%Y-%m")
+        auto_generated.append("vintage_month")
     for column in normalized.select_dtypes(include=["datetime64[ns]"]).columns:
         normalized[column] = normalized[column].dt.strftime("%Y-%m-%d")
     profile = profile_frame(normalized)
+    profile["auto_generated"] = auto_generated
     return normalized, profile
 
 

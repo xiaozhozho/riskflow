@@ -20,6 +20,7 @@ class DatasetRegistry:
         record = self.store.get(dataset_id)
         if record["status"] != "ready" or record["deleted_at"]:
             raise KeyError(f"Dataset is not available: {dataset_id}")
+        _require_confirmed_contract(record)
         return ManagedDatasetReader(
             normalized_path=Path(record["normalized_path"]),
             metadata=record,
@@ -33,7 +34,13 @@ class DatasetRegistry:
         record = self.store.get(dataset_id)
         if record["status"] != "ready" or record["deleted_at"] or not can_view(user, record):
             raise KeyError(f"Dataset is not available: {dataset_id}")
+        _require_confirmed_contract(record)
         return ManagedDatasetReader(
             normalized_path=Path(record["normalized_path"]),
             metadata=record,
         )
+
+
+def _require_confirmed_contract(record: dict[str, Any]) -> None:
+    if record.get("contract_status", "confirmed") != "confirmed":
+        raise ValueError("数据集口径尚未确认，请先确认数据合同后再回测")

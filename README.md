@@ -12,6 +12,8 @@ The repository contains a multi-user local strategy operations platform:
 - manage SQLite, CSV, Pickle, and Excel wide-table datasets;
 - edit a versioned policy draft in a browser tree;
 - add, move, delete, and reorder explicit rule nodes;
+- switch to a full-screen React Flow canvas for drag-and-drop tree construction,
+  keep the card tree in sync, and drag reusable rules from the rule library;
 - validate fields, actions, execution order, and terminal-node constraints;
 - run an asynchronous deterministic backtest against the generated 50,000-row
   SQLite sample;
@@ -20,6 +22,16 @@ The repository contains a multi-user local strategy operations platform:
 - ask the local policy agent to propose a rule from natural language;
 - explicitly apply the proposal before running a backtest;
 - freeze a draft revision and download a printable HTML report.
+- submit immutable strategy versions for independent review, with reviewer
+  permission and creator self-approval protection;
+- confirm dataset label contracts, map source columns, mask sensitive preview
+  fields, and block backtests until the contract is confirmed;
+- inspect confidence intervals, sample sufficiency, segment analysis, PSI,
+  manual-review sensitivity, economic impact, and version diffs;
+- archive immutable report snapshots, export Excel, discuss report comments,
+  and configure recurring report schedules;
+- scope shared datasets, rules, strategies, and reports to organization teams,
+  with explicit sensitive-field access.
 
 The browser frontend is a Next.js 16 + React + TypeScript application using
 Tailwind CSS, Radix/shadcn components, and the Studio Admin visual language.
@@ -103,10 +115,48 @@ To use an internal OpenAI-compatible model gateway, configure
 environment. If they are absent, the deterministic parser remains active and no
 external model call is made.
 
+### Policy Canvas
+
+Open `策略编辑 → 画布编辑` to construct the same policy draft in a full-screen
+React Flow canvas. The card tree remains available and both views share the
+existing flat `nodes + parent_id + order` contract.
+
+- Drag a node onto another node to make it a child.
+- Drag from a node's bottom connection handle to another node's top handle to
+  create the same parent-child relationship explicitly.
+- Hold `Shift` while dropping onto a sibling to reorder the same level.
+- Drop on empty canvas space to make the node a root rule.
+- Drag a rule from the rule-library panel onto a node or the canvas.
+- Add a classification rule from the canvas or card sidebar; define ordered
+  numeric ranges such as `age < 18`, `18 <= age < 50`, and `age >= 50`, and the
+  system creates one `branch` node per range.
+- Same-scope rules are persisted as an explicit residual chain using `next_id`.
+  The first rule receives the incoming sample, while every later rule receives
+  only the samples that did not match its predecessor.
+- `保存画布` updates the draft revision and immediately synchronizes the card tree.
+- `保存并校验` additionally runs the existing field and expression validation.
+
+Policy nodes use one unified type field: `accept`, `block`, `manual`, or `branch`.
+`accept` and `manual` are leaf nodes; `block` and `branch` may own child nodes.
+Node positions are local UI state, and canvas coordinates are never written into
+the policy version or policy hash.
+
+Tree backtests use sequential residual scopes: a BLOCK node consumes its
+matched rows, executes its child subtree on the remaining rows, and returns the
+child subtree's residual rows to the next sibling. ACCEPT and MANUAL record a
+terminal decision for matched rows.
+
+Branch nodes behave like ACCEPT for scope consumption, while remaining
+non-terminal: each matching cohort enters that branch's isolated child subtree,
+and unmatched rows continue through `next_id`. A branch condition can be omitted
+for an unconditional fallback branch. The canvas renders the `next_id` residual
+flow as a vertical funnel and branch subtrees as separate matched-cohort lanes.
+
 ### API Surface
 
 ```text
 GET  /api/v1/health
+GET  /api/v1/monitoring/summary
 POST /api/v1/auth/login
 POST /api/v1/auth/logout
 GET  /api/v1/auth/me
@@ -116,6 +166,9 @@ POST /api/v1/users
 PATCH /api/v1/users/{user_id}
 POST /api/v1/users/{user_id}/reset-password
 DELETE /api/v1/users/{user_id}
+GET  /api/v1/teams
+POST /api/v1/teams
+POST /api/v1/teams/{team_id}/members
 GET  /api/v1/rules
 POST /api/v1/rules
 GET  /api/v1/strategies
@@ -123,11 +176,17 @@ POST /api/v1/strategies
 POST /api/v1/strategies/{strategy_id}/versions
 POST /api/v1/strategies/{strategy_id}/backtests
 GET  /api/v1/strategies/{strategy_id}/runs
+POST /api/v1/strategies/{strategy_id}/compare
+POST /api/v1/strategies/{strategy_id}/versions/{version_id}/submit-review
+POST /api/v1/strategies/{strategy_id}/versions/{version_id}/approve
+GET  /api/v1/approvals/inbox
+POST /api/v1/strategies/{strategy_id}/versions/{version_id}/analytics
 GET  /api/v1/datasets
 POST /api/v1/datasets
 GET  /api/v1/datasets/{dataset_id}/preview
 GET  /api/v1/datasets/{dataset_id}/fields
 GET  /api/v1/datasets/{dataset_id}/quality
+POST /api/v1/rules/{rule_id}/impact
 GET  /api/v1/samples
 GET  /api/v1/samples/{sample_id}/fields
 GET  /api/v1/policy-drafts
@@ -142,6 +201,12 @@ GET  /api/v1/backtests/{run_id}/tree
 GET  /api/v1/backtests/{run_id}/metrics
 GET  /api/v1/backtests/{run_id}/report
 POST /api/v1/backtests/{run_id}/approve
+GET  /api/v1/reports
+POST /api/v1/reports
+GET  /api/v1/reports/{report_id}/html
+GET  /api/v1/reports/{report_id}/excel
+POST /api/v1/reports/{report_id}/comments
+POST /api/v1/reports/schedules
 POST /api/v1/agent/sessions
 POST /api/v1/agent/sessions/{session_id}/messages
 POST /api/v1/agent/proposals/{proposal_id}/apply
@@ -185,7 +250,7 @@ riskflow helps credit strategy teams evaluate interception, lift, and risk segme
 The project is especially useful for:
 
 - Credit policy backtesting on historical application or behavior data.
-- Comparing reject, accept, block, and manual-review branches in a single strategy flow.
+- Comparing block, accept, manual-review, and classification branches in a single strategy flow.
 - Identifying high-lift rules and cumulative bad-capture contribution.
 - Producing visual strategy-tree and line-chart outputs for policy review meetings.
   Tree legend: node badges read `[id #order·扣减/切片]` in execution order; solid edges are

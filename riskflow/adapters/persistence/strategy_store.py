@@ -45,6 +45,7 @@ class StrategyStore:
         source_revision: int,
         created_by_user_id: str,
         created_by_name: str,
+        team_id: str | None = None,
     ) -> dict[str, Any]:
         strategy_id = f"strategy_{uuid.uuid4().hex[:12]}"
         version_id = f"strategy_version_{uuid.uuid4().hex[:12]}"
@@ -55,8 +56,8 @@ class StrategyStore:
                 """
                 INSERT INTO strategies
                     (id, owner_user_id, name, description, in_library,
-                     visibility, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                     visibility, team_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
                 """,
                 (
                     strategy_id,
@@ -65,6 +66,7 @@ class StrategyStore:
                     description,
                     int(in_library),
                     visibility,
+                    team_id,
                     now,
                     now,
                 ),
@@ -179,6 +181,148 @@ class StrategyStore:
             ).fetchall()
         return [_decode_version(row, include_spec=False) for row in rows]
 
+    def submit_for_review(
+        self,
+        *,
+        strategy_id: str,
+        version_id: str,
+        submitted_by_user_id: str,
+    ) -> dict[str, Any]:
+        """Submit one immutable version for independent review."""
+        version = self.get_version(version_id)
+        if version["strategy_id"] != strategy_id:
+            raise KeyError(f"Unknown strategy version: {version_id}")
+        if version["review_status"] == "approved":
+            raise ValueError("Approved versions cannot be resubmitted")
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE strategy_versions
+                SET review_status = 'pending_review',
+                    submitted_at = ?,
+                    submitted_by_user_id = ?,
+                    approved_at = NULL,
+                    approved_by_user_id = NULL,
+                    approved_by_name = NULL,
+                    approval_comment = ''
+                WHERE id = ? AND strategy_id = ?
+                """,
+                (now, submitted_by_user_id, version_id, strategy_id),
+            )
+        return self.get_version(version_id)
+
+    def review_version(
+        self,
+        *,
+        strategy_id: str,
+        version_id: str,
+        reviewer_user_id: str,
+        reviewer_name: str,
+        decision: str,
+        comment: str,
+    ) -> dict[str, Any]:
+        """Record an independent review decision for one immutable version."""
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("decision must be approved or rejected")
+        version = self.get_version(version_id)
+        if version["strategy_id"] != strategy_id:
+            raise KeyError(f"Unknown strategy version: {version_id}")
+        if version["review_status"] != "pending_review":
+            raise ValueError("Version is not pending review")
+        now = _now()
+        approval_id = f"version_approval_{uuid.uuid4().hex[:12]}"
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO version_approvals
+                    (id, strategy_id, version_id, version_hash, reviewer_user_id,
+                     reviewer_name, decision, comment, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    approval_id,
+                    strategy_id,
+                    version_id,
+                    version["spec_hash"],
+                    reviewer_user_id,
+                    reviewer_name,
+                    decision,
+                    comment.strip(),
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE strategy_versions
+                SET review_status = ?,
+                    approved_at = ?,
+                    approved_by_user_id = ?,
+                    approved_by_name = ?,
+                    approval_comment = ?
+                WHERE id = ? AND strategy_id = ?
+                """,
+                (
+                    decision,
+                    now if decision == "approved" else None,
+                    reviewer_user_id if decision == "approved" else None,
+                    reviewer_name if decision == "approved" else None,
+                    comment.strip(),
+                    version_id,
+                    strategy_id,
+                ),
+            )
+        reviewed = self.get_version(version_id)
+        reviewed["approval_id"] = approval_id
+        reviewed["reviewer_user_id"] = reviewer_user_id
+        reviewed["reviewer_name"] = reviewer_name
+        reviewed["review_comment"] = comment.strip()
+        return reviewed
+
+    def list_pending_reviews(self) -> list[dict[str, Any]]:
+        """List versions awaiting independent review with strategy context."""
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT v.*, s.name AS strategy_name, s.description AS strategy_description,
+                       s.owner_user_id AS strategy_owner_user_id,
+                       s.visibility AS strategy_visibility,
+                       s.in_library AS strategy_in_library
+                FROM strategy_versions v
+                JOIN strategies s ON s.id = v.strategy_id
+                WHERE v.review_status = 'pending_review'
+                  AND s.deleted_at IS NULL
+                ORDER BY v.submitted_at, v.created_at
+                """).fetchall()
+        items = []
+        for row in rows:
+            version = _decode_version(row, include_spec=False)
+            items.append(
+                {
+                    "strategy": {
+                        "id": version["strategy_id"],
+                        "name": version.pop("strategy_name"),
+                        "description": version.pop("strategy_description"),
+                        "owner_user_id": version.pop("strategy_owner_user_id"),
+                        "visibility": version.pop("strategy_visibility"),
+                        "in_library": bool(version.pop("strategy_in_library")),
+                    },
+                    "version": version,
+                }
+            )
+        return items
+
+    def list_version_approvals(self, version_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM version_approvals
+                WHERE version_id = ?
+                ORDER BY created_at, id
+                """,
+                (version_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def update(
         self,
         strategy_id: str,
@@ -187,6 +331,7 @@ class StrategyStore:
         description: str | None = None,
         in_library: bool | None = None,
         visibility: str | None = None,
+        team_id: str | None = None,
     ) -> dict[str, Any]:
         fields: list[str] = []
         values: list[Any] = []
@@ -194,6 +339,7 @@ class StrategyStore:
             ("name", name),
             ("description", description),
             ("visibility", visibility),
+            ("team_id", team_id),
         ):
             if value is not None:
                 fields.append(f"{column} = ?")
@@ -273,7 +419,7 @@ def _decode_strategy(row: sqlite3.Row) -> dict[str, Any]:
     record = dict(row)
     record["in_library"] = bool(record["in_library"])
     record["owner"] = {
-        "id": record.pop("owner_user_id"),
+        "id": record["owner_user_id"],
         "username": record.pop("owner_username"),
         "display_name": record.pop("owner_display_name"),
         "role": record.pop("owner_role"),
@@ -285,5 +431,7 @@ def _decode_version(row: sqlite3.Row, *, include_spec: bool) -> dict[str, Any]:
     record = dict(row)
     spec_json = record.pop("spec_json")
     if include_spec:
-        record["spec"] = json.loads(spec_json)
+        from riskflow.domain.policy import PolicySpec
+
+        record["spec"] = PolicySpec.from_dict(json.loads(spec_json)).to_dict()
     return record

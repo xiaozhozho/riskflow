@@ -9,7 +9,13 @@ from riskflow.adapters.persistence.audit_store import AuditStore
 from riskflow.adapters.persistence.rule_store import RuleStore
 from riskflow.application.access_policy import can_edit, can_view
 from riskflow.application.store import AppStore
-from riskflow.domain.policy import PolicyAction, PolicySpec, RuleNode
+from riskflow.domain.policy import (
+    PolicyNodeType,
+    PolicySpec,
+    RuleNode,
+    normalize_node_type,
+    suggest_node_order,
+)
 from riskflow.engine.compiler import compile_policy
 
 
@@ -62,17 +68,19 @@ class RuleService:
         ip_address: str = "",
     ) -> dict[str, Any]:
         self._validate_rule(payload)
+        node_type = self._node_type(payload)
         rule = self.store.create(
             owner_user_id=user["id"],
             name=payload["name"].strip(),
             description=payload.get("description", "").strip(),
             category=payload.get("category", "通用").strip(),
-            action=payload["action"],
+            node_type=node_type.value,
             condition=payload.get("condition", {}),
             expr=payload.get("expr"),
             reason_code=payload.get("reason_code", "").strip(),
             tags=payload.get("tags", []),
             visibility=payload.get("visibility", "private"),
+            team_id=payload.get("team_id"),
         )
         self.audit.record(
             actor_user_id=user["id"],
@@ -102,7 +110,11 @@ class RuleService:
             **{key: value for key, value in payload.items() if value is not None},
         }
         self._validate_rule(merged)
-        updated = self.store.update(rule_id, **payload)
+        updates = dict(payload)
+        if "node_type" in updates or "action" in updates:
+            updates["node_type"] = self._node_type(merged).value
+            updates.pop("action", None)
+        updated = self.store.update(rule_id, **updates)
         self.audit.record(
             actor_user_id=user["id"],
             action="rule.update",
@@ -150,12 +162,13 @@ class RuleService:
         nodes = draft.spec.nodes
         if parent_id is not None and parent_id not in {node.id for node in nodes}:
             raise ValueError("Parent node does not exist")
-        siblings = [node for node in nodes if node.parent_id == parent_id]
+        node_type = PolicyNodeType(rule["node_type"])
+        resolved_order = suggest_node_order(nodes, parent_id, node_type, order)
         node = RuleNode(
             id=f"n_{uuid.uuid4().hex[:12]}",
             parent_id=parent_id,
-            order=order if order else max((item.order for item in siblings), default=0) + 10,
-            action=PolicyAction(rule["action"]),
+            order=resolved_order,
+            node_type=node_type,
             tag=rule["name"],
             condition=rule["condition"],
             expr=rule["expr"],
@@ -190,8 +203,7 @@ class RuleService:
         name = str(payload.get("name", "")).strip()
         if not name:
             raise ValueError("Rule name is required")
-        if payload.get("action") not in {item.value for item in PolicyAction}:
-            raise ValueError("Unsupported rule action")
+        node_type = self._node_type(payload)
         condition = payload.get("condition") or {}
         expr = payload.get("expr")
         if not condition and not expr:
@@ -200,7 +212,7 @@ class RuleService:
             id="preview",
             parent_id=None,
             order=0,
-            action=PolicyAction(payload["action"]),
+            node_type=node_type,
             tag=name,
             condition=condition,
             expr=expr,
@@ -212,6 +224,14 @@ class RuleService:
         )
         if not plan.valid:
             raise ValueError("; ".join(issue.message for issue in plan.issues))
+
+    @staticmethod
+    def _node_type(payload: dict[str, Any]) -> PolicyNodeType:
+        """Read the canonical node type while accepting legacy action payloads."""
+        return normalize_node_type(
+            payload.get("node_type"),
+            payload.get("action"),
+        )
 
 
 def _condition_fields(condition: dict[str, Any]) -> list[str]:

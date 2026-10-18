@@ -92,6 +92,11 @@ def test_strategy_backtest_uses_seed_dataset_and_archives_links(tmp_path, monkey
     assert run["dataset_id"] == "risk_test_wide"
     assert run["strategy_version_id"] == strategy["current_version"]["id"]
     assert run["owner_user_id"]
+    manifest = run["result"]["manifest"]
+    assert manifest["engine_version"]
+    assert manifest["metric_version"] == "1.0"
+    assert manifest["label_spec"]["definition"]
+    assert manifest["sample_sha256"]
     runs = admin.get(f"/api/v1/strategies/{strategy['id']}/runs").json()["runs"]
     assert runs[0]["id"] == run["id"]
 

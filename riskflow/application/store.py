@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from riskflow.application.default_policy import default_policy
-from riskflow.domain.policy import PolicyDraft, PolicyProposal, PolicySpec
+from riskflow.domain.policy import (
+    PolicyDraft,
+    PolicyProposal,
+    PolicySpec,
+    normalize_node_type,
+    validate_leaf_structure,
+)
 
 
 class RevisionConflict(RuntimeError):
@@ -31,6 +37,92 @@ def _new_id(prefix: str) -> str:
 def _json(value: Any) -> str:
     """Serialize JSON consistently for hashes and SQLite."""
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _normalize_result_payload(result: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Normalize historical reject/pass result payloads to unified node types."""
+    if not isinstance(result, dict):
+        return result
+    node_metrics = result.get("node_metrics") or []
+    charts = result.get("charts") or {}
+    decisions = charts.get("decisions") or []
+    tree = result.get("tree") or {}
+    has_legacy = any(
+        [
+            any("action" in item for item in node_metrics),
+            any(item.get("action") in {"reject", "pass"} for item in decisions),
+            tree.get("action") in {"reject", "pass"},
+        ]
+    )
+
+    def normalize_decision(action: object) -> str:
+        try:
+            return normalize_node_type(action, action).value
+        except ValueError:
+            return str(action)
+
+    summary = result.get("summary")
+    if isinstance(summary, dict):
+        if has_legacy:
+            summary["block_rate"] = float(summary.get("reject_rate", 0.0)) + float(
+                summary.get("block_rate", 0.0)
+            )
+        summary["reject_rate"] = summary.get("block_rate", summary.get("reject_rate", 0.0))
+        intervals = summary.get("confidence_intervals")
+        if isinstance(intervals, dict) and "block_rate" not in intervals:
+            intervals["block_rate"] = intervals.get("reject_rate")
+
+    for key in ("node_metrics",):
+        for item in result.get(key) or []:
+            if "node_type" not in item and "action" in item:
+                item["node_type"] = normalize_node_type(item.get("action")).value
+            if "remaining_total" not in item:
+                item["remaining_total"] = max(
+                    0,
+                    int(item.get("scope_total", 0)) - int(item.get("matched_total", 0)),
+                )
+            item.pop("action", None)
+    for item in charts.get("nodes") or []:
+        if "node_type" not in item and "action" in item:
+            item["node_type"] = normalize_node_type(item.get("action")).value
+        if "remaining_total" not in item:
+            item["remaining_total"] = max(
+                0,
+                int(item.get("scope_total", 0)) - int(item.get("matched_total", 0)),
+            )
+        item.pop("action", None)
+
+    if decisions:
+        merged: dict[str, dict[str, Any]] = {}
+        for item in decisions:
+            action = normalize_decision(item.get("action"))
+            target = merged.setdefault(action, {"action": action, "count": 0, "rate": 0.0})
+            target["count"] += int(item.get("count", 0))
+            target["rate"] += float(item.get("rate", 0.0))
+        charts["decisions"] = sorted(merged.values(), key=lambda item: item["action"])
+
+    counts = result.get("decision_counts")
+    if isinstance(counts, dict):
+        merged_counts: dict[str, int] = {}
+        for action, count in counts.items():
+            node_type = normalize_decision(action)
+            merged_counts[node_type] = merged_counts.get(node_type, 0) + int(count)
+        result["decision_counts"] = merged_counts
+
+    def normalize_tree(node: dict[str, Any]) -> None:
+        if "node_type" not in node and "action" in node:
+            node["node_type"] = normalize_node_type(node.get("action")).value
+        node.pop("action", None)
+        for child in node.get("children") or []:
+            normalize_tree(child)
+
+    if tree:
+        normalize_tree(tree)
+
+    policy = result.get("policy")
+    if isinstance(policy, dict):
+        result["policy"] = PolicySpec.from_dict(policy).to_dict()
+    return result
 
 
 class AppStore:
@@ -92,6 +184,9 @@ class AppStore:
         owner_user_id: str | None = None,
     ) -> PolicyDraft:
         """Create a new mutable draft."""
+        issues = validate_leaf_structure(spec)
+        if issues:
+            raise ValueError("; ".join(issue.message for issue in issues))
         draft_id = draft_id or _new_id("draft")
         now = _now()
         spec_payload = spec.to_dict()
@@ -165,6 +260,9 @@ class AppStore:
         status: str | None = None,
     ) -> PolicyDraft:
         """Save a draft using optimistic concurrency."""
+        issues = validate_leaf_structure(spec)
+        if issues:
+            raise ValueError("; ".join(issue.message for issue in issues))
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT revision, status FROM policy_drafts WHERE id = ?", (draft_id,)
@@ -418,12 +516,14 @@ class AppStore:
             row = conn.execute("SELECT * FROM backtest_runs WHERE id = ?", (run_id,)).fetchone()
         if row is None:
             raise KeyError(f"Unknown run: {run_id}")
-        result = json.loads(row["result_json"]) if row["result_json"] else None
+        result = _normalize_result_payload(
+            json.loads(row["result_json"]) if row["result_json"] else None
+        )
         return {
             "id": row["id"],
             "draft_id": row["draft_id"],
             "revision": int(row["revision"]),
-            "spec": json.loads(row["spec_json"]),
+            "spec": PolicySpec.from_dict(json.loads(row["spec_json"])).to_dict(),
             "sample_id": row["sample_id"],
             "dataset_id": row["dataset_id"] or row["sample_id"],
             "owner_user_id": row["owner_user_id"],
@@ -466,6 +566,9 @@ class AppStore:
         reviewer: str,
         decision: str,
         comment: str,
+        *,
+        reviewer_user_id: str | None = None,
+        strategy_version_id: str | None = None,
     ) -> dict[str, Any]:
         """Record an explicit review decision for a completed run."""
         if decision not in {"approved", "rejected"}:
@@ -476,10 +579,20 @@ class AppStore:
             conn.execute(
                 """
                 INSERT INTO approvals
-                    (id, run_id, reviewer, decision, comment, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (id, run_id, reviewer, decision, comment, created_at,
+                     reviewer_user_id, strategy_version_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (approval_id, run_id, reviewer, decision, comment, now),
+                (
+                    approval_id,
+                    run_id,
+                    reviewer,
+                    decision,
+                    comment,
+                    now,
+                    reviewer_user_id,
+                    strategy_version_id,
+                ),
             )
         return {
             "id": approval_id,
@@ -488,6 +601,8 @@ class AppStore:
             "decision": decision,
             "comment": comment,
             "created_at": now,
+            "reviewer_user_id": reviewer_user_id,
+            "strategy_version_id": strategy_version_id,
         }
 
     def list_approvals(self, run_id: str) -> list[dict[str, Any]]:

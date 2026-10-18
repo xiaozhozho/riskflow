@@ -25,6 +25,8 @@ def _public_user(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "display_name": record["display_name"],
         "role": record["role"],
         "status": record["status"],
+        "can_review": bool(record.get("can_review", 0)),
+        "can_view_sensitive": bool(record.get("can_view_sensitive", 0)),
         "must_change_password": bool(record["must_change_password"]),
         "last_login_at": record.get("last_login_at"),
         "created_at": record["created_at"],
@@ -56,6 +58,8 @@ class IdentityStore:
         display_name: str,
         password_hash: str,
         role: str,
+        can_review: bool = False,
+        can_view_sensitive: bool = False,
         must_change_password: bool = True,
         status: str = "active",
         user_id: str | None = None,
@@ -73,8 +77,9 @@ class IdentityStore:
                     """
                     INSERT INTO users
                         (id, username, display_name, password_hash, role, status,
-                         must_change_password, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         can_review, can_view_sensitive, must_change_password,
+                         created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         identifier,
@@ -83,6 +88,8 @@ class IdentityStore:
                         password_hash,
                         role,
                         status,
+                        int(can_review),
+                        int(can_view_sensitive),
                         int(must_change_password),
                         now,
                         now,
@@ -103,6 +110,7 @@ class IdentityStore:
         result = _public_user(row)
         result["password_hash"] = row["password_hash"]
         result["deleted_at"] = row["deleted_at"]
+        result["team_ids"] = self.team_ids_for_user(result["id"])
         return result
 
     def get_user_by_id(self, user_id: str, *, include_secret: bool = False) -> dict[str, Any]:
@@ -112,6 +120,7 @@ class IdentityStore:
             raise KeyError(f"Unknown user: {user_id}")
         result = _public_user(row)
         result["deleted_at"] = row["deleted_at"]
+        result["team_ids"] = self.team_ids_for_user(result["id"])
         if include_secret:
             result["password_hash"] = row["password_hash"]
         return result
@@ -192,7 +201,11 @@ class IdentityStore:
                 """,
                 (token_hash, _now()),
             ).fetchone()
-        return _public_user(row) if row else None
+        if row is None:
+            return None
+        result = _public_user(row)
+        result["team_ids"] = self.team_ids_for_user(result["id"])
+        return result
 
     def revoke_session(self, token_hash: str) -> None:
         with self._connect() as conn:
@@ -239,6 +252,7 @@ class IdentityStore:
             {
                 **_public_user(row),
                 "deleted_at": row["deleted_at"],
+                "team_ids": self.team_ids_for_user(row["id"]),
             }
             for row in rows
         ]
@@ -250,6 +264,8 @@ class IdentityStore:
         display_name: str | None = None,
         role: str | None = None,
         status: str | None = None,
+        can_review: bool | None = None,
+        can_view_sensitive: bool | None = None,
     ) -> dict[str, Any]:
         fields: list[str] = []
         values: list[Any] = []
@@ -266,6 +282,12 @@ class IdentityStore:
                 raise ValueError("status must be active or disabled")
             fields.append("status = ?")
             values.append(status)
+        if can_review is not None:
+            fields.append("can_review = ?")
+            values.append(int(can_review))
+        if can_view_sensitive is not None:
+            fields.append("can_view_sensitive = ?")
+            values.append(int(can_view_sensitive))
         if not fields:
             return self.get_user_by_id(user_id)
         fields.append("updated_at = ?")
@@ -308,3 +330,17 @@ class IdentityStore:
                 (user_id,),
             ).fetchone()
         return int(row[0])
+
+    def team_ids_for_user(self, user_id: str) -> list[str]:
+        """Return team memberships without exposing team administration data."""
+        with self._connect() as conn:
+            has_teams = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='team_members'"
+            ).fetchone()
+            if not has_teams:
+                return []
+            rows = conn.execute(
+                "SELECT team_id FROM team_members WHERE user_id = ? ORDER BY team_id",
+                (user_id,),
+            ).fetchall()
+        return [str(row[0]) for row in rows]

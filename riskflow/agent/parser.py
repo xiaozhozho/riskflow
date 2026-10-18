@@ -89,15 +89,15 @@ def _field(text: str, field_dtypes: dict[str, str]) -> str | None:
     return None
 
 
-def _action(text: str) -> str:
-    """Map Chinese action words to a policy action."""
+def _node_type(text: str) -> str:
+    """Map Chinese action words to a unified policy node type."""
     if "阻断" in text or "黑名单" in text:
         return "block"
     if "人工" in text or "复核" in text:
         return "manual"
     if "通过" in text or "接受" in text:
         return "accept"
-    return "reject"
+    return "block"
 
 
 def _node_id() -> str:
@@ -128,7 +128,7 @@ def parse_add_rule(
     if not clauses:
         return None
 
-    action = _action(text)
+    node_type = _node_type(text)
     condition = clauses[0] if len(clauses) == 1 else {"all": clauses}
     max_order = max((int(node.get("order", 0)) for node in existing_nodes), default=0)
     tag = re.sub(r"^(请|帮我|给我)?(新增|添加|插入)(一条|一个)?(规则|节点)?[:：]?", "", text)
@@ -137,7 +137,7 @@ def parse_add_rule(
         "id": _node_id(),
         "parent_id": None,
         "order": max_order + 10,
-        "action": action,
+        "node_type": node_type,
         "tag": tag[:48],
         "condition": condition,
         "expr": None,
@@ -219,7 +219,7 @@ def parse_update_rule(
     )
     merged["condition"] = {"field": field, "operator": operator, "value": value}
     if any(word in text for word in ("拒绝", "阻断", "人工", "通过")):
-        merged["action"] = _action(text)
+        merged["node_type"] = _node_type(text)
     return {
         "op": "update_node",
         "node_id": target["id"],

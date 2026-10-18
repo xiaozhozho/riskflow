@@ -17,6 +17,7 @@ from riskflow.adapters.data.loaders import (
     normalize_credit_frame,
     quality_summary_from_frame,
 )
+from riskflow.domain.dataset import default_label_spec
 
 
 def process_dataset(
@@ -26,6 +27,9 @@ def process_dataset(
     format_name: str,
     source_name: str = "",
     timeout: float = 120,
+    field_mapping: dict[str, str] | None = None,
+    label_spec: dict[str, Any] | None = None,
+    sensitive_columns: list[str] | None = None,
 ) -> dict[str, Any]:
     """Parse a file in a child process and atomically materialize normalized data."""
     source = Path(source_path)
@@ -46,6 +50,9 @@ def process_dataset(
             str(result_path),
             format_name,
             source_name,
+            field_mapping or {},
+            label_spec or default_label_spec(),
+            sensitive_columns or [],
         ),
     )
     process.start()
@@ -76,6 +83,9 @@ def _ingest_main(
     result_path: str,
     format_name: str,
     source_name: str,
+    field_mapping: dict[str, str],
+    label_spec: dict[str, Any],
+    sensitive_columns: list[str],
 ) -> None:
     _apply_resource_limits()
     output = Path(normalized_path)
@@ -84,7 +94,7 @@ def _ingest_main(
         loader = build_loader(format_name)
         available_sources = loader.discover_sources(Path(source_path))
         frame = loader.load(Path(source_path), source_name)
-        normalized, profile = normalize_credit_frame(frame)
+        normalized, profile = normalize_credit_frame(frame, field_mapping)
         with sqlite3.connect(output) as conn:
             normalized.to_sql(
                 "dataset_data",
@@ -108,6 +118,10 @@ def _ingest_main(
                 "fields": fields,
                 "available_sources": available_sources,
                 "normalized_table": "dataset_data",
+                "field_mapping": field_mapping,
+                "label_spec": label_spec,
+                "sensitive_columns": sensitive_columns,
+                "auto_generated": profile.get("auto_generated", []),
             },
         }
         _write_json(result_file, payload)

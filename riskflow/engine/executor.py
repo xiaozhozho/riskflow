@@ -9,9 +9,16 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from riskflow.core.metrics import wilson_interval
 from riskflow.domain.backtest import BacktestConfig, BacktestResult
-from riskflow.domain.policy import PolicyAction, PolicySpec, RuleNode
+from riskflow.domain.policy import PolicyAction, PolicyNodeType, PolicySpec, RuleNode
 from riskflow.engine.compiler import CompiledPlan, compile_policy
+
+
+def _interval(numerator: int, denominator: int) -> dict[str, float]:
+    """Return a Wilson interval in the JSON shape consumed by the UI."""
+    low, high = wilson_interval(numerator, denominator)
+    return {"low": low, "high": high}
 
 
 def _condition_mask(df: pd.DataFrame, condition: dict[str, Any], expr: str | None) -> np.ndarray:
@@ -100,18 +107,24 @@ def _node_metric(
     return {
         "node_id": node.id,
         "tag": node.tag,
-        "action": node.action.value,
+        "node_type": node.node_type.value,
         "order": node.order,
         "parent_id": node.parent_id,
         "reason_code": node.reason_code,
         "scope_total": scope_total,
         "matched_total": matched_count,
+        "remaining_total": max(0, scope_total - matched_count),
         "matched_rate": matched_count / root_total if root_total else 0.0,
         "bad": matched_bad,
         "risk": risk,
         "lift": risk / benchmark if benchmark else 0.0,
         "bad_capture": matched_bad / root_bad if root_bad else 0.0,
         "reliable": matched_count >= min_sample,
+        "sample_sufficient": matched_count >= min_sample,
+        "confidence_intervals": {
+            "risk": _interval(matched_bad, matched_count),
+            "bad_capture": _interval(matched_bad, root_bad),
+        },
     }
 
 
@@ -124,22 +137,21 @@ def _summary(
     total = int(len(target))
     bad = int(target.sum())
     good = total - bad
-    reject = int((actions == PolicyAction.REJECT.value).sum())
     block = int((actions == PolicyAction.BLOCK.value).sum())
     manual = int((actions == PolicyAction.MANUAL.value).sum())
     accepted = int(
         np.isin(
             actions,
-            [PolicyAction.ACCEPT.value, PolicyAction.PASS.value, "root"],
+            [PolicyAction.ACCEPT.value, "root"],
         ).sum()
     )
     if manual_resolution == "approve":
         accepted += manual
     elif manual_resolution == "reject":
-        reject += manual
+        block += manual
     remaining = np.isin(
         actions,
-        [PolicyAction.ACCEPT.value, PolicyAction.PASS.value, "root"],
+        [PolicyAction.ACCEPT.value, "root"],
     )
     if manual_resolution == "approve":
         remaining = remaining | (actions == PolicyAction.MANUAL.value)
@@ -147,20 +159,34 @@ def _summary(
     remaining_bad = int(target[remaining].sum())
     remaining_risk = remaining_bad / remaining_total if remaining_total else 0.0
     benchmark = bad / total if total else 0.0
+    captured_bad = bad - remaining_bad
+    block_rate = block / total if total else 0.0
     return {
         "total": total,
         "bad": bad,
         "good": good,
         "bad_rate": benchmark,
         "approval_rate": accepted / total if total else 0.0,
-        "reject_rate": reject / total if total else 0.0,
+        "reject_rate": block_rate,
         "manual_rate": manual / total if total else 0.0,
-        "block_rate": block / total if total else 0.0,
+        "block_rate": block_rate,
         "bad_capture": (bad - remaining_bad) / bad if bad else 0.0,
         "remaining_total": remaining_total,
         "remaining_bad": remaining_bad,
         "remaining_bad_rate": remaining_risk,
         "risk_reduction": (benchmark - remaining_risk) / benchmark if benchmark else 0.0,
+        "confidence_intervals": {
+            "bad_rate": _interval(bad, total),
+            "approval_rate": _interval(accepted, total),
+            "reject_rate": _interval(block, total),
+            "manual_rate": _interval(manual, total),
+            "bad_capture": _interval(captured_bad, bad),
+            "remaining_bad_rate": _interval(remaining_bad, remaining_total),
+        },
+        "evidence": {
+            "confidence_level": 0.95,
+            "method": "wilson",
+        },
     }
 
 
@@ -183,24 +209,25 @@ def _tree(
         return {
             "node_id": node.id,
             "tag": node.tag,
-            "action": node.action.value,
+            "node_type": node.node_type.value,
+            "next_id": node.next_id,
             "children": children,
         }
     return {
         "node_id": "root",
         "tag": "Root",
-        "action": "accept",
+        "node_type": "accept",
         "children": children,
     }
 
 
-def evaluate_policy(
+def evaluate_policy_with_decisions(
     policy: PolicySpec | dict[str, Any],
     sample: pd.DataFrame,
     config: BacktestConfig | None = None,
     columns: set[str] | None = None,
-) -> BacktestResult:
-    """Execute a policy and return summary, node metrics, tree, and chart data."""
+) -> tuple[BacktestResult, pd.DataFrame]:
+    """Execute a policy and return the read model plus row-level decisions."""
     config = config or BacktestConfig()
     spec = policy if isinstance(policy, PolicySpec) else PolicySpec.from_dict(policy)
     plan = compile_policy(spec, columns or set(sample.columns))
@@ -232,7 +259,7 @@ def evaluate_policy(
     root_bad = int(target.sum())
     root_total = len(target)
 
-    def process(parent_id: str | None, scope: np.ndarray) -> None:
+    def process(parent_id: str | None, scope: np.ndarray) -> np.ndarray:
         current = scope.copy()
         for node in plan.children.get(parent_id, []):
             if len(current) == 0:
@@ -256,22 +283,23 @@ def evaluate_policy(
                 # Recompute the local mask for removal without relying on row order.
                 work = frame.iloc[current]
                 local_matched = _condition_mask(work, node.condition, node.expr)
-            if node.action in (PolicyAction.REJECT, PolicyAction.BLOCK):
-                actions[matched] = node.action.value
-                rule_ids[matched] = node.id
-                reason_codes[matched] = node.reason_code or node.action.value.upper()
+            if node.node_type == PolicyNodeType.BRANCH:
+                branch_scope = current[local_matched]
+                rule_ids[branch_scope] = node.id
+                reason_codes[branch_scope] = node.reason_code or "BRANCH_ROUTE"
+                process(node.id, branch_scope)
                 current = current[~local_matched]
-                process(node.id, current)
-            elif node.action in (PolicyAction.ACCEPT, PolicyAction.MANUAL):
-                actions[matched] = node.action.value
+            elif node.node_type == PolicyNodeType.BLOCK:
+                actions[matched] = node.node_type.value
                 rule_ids[matched] = node.id
-                reason_codes[matched] = node.reason_code or node.action.value.upper()
+                reason_codes[matched] = node.reason_code or node.node_type.value.upper()
+                current = process(node.id, current[~local_matched])
+            elif node.node_type in (PolicyNodeType.ACCEPT, PolicyNodeType.MANUAL):
+                actions[matched] = node.node_type.value
+                rule_ids[matched] = node.id
+                reason_codes[matched] = node.reason_code or node.node_type.value.upper()
                 current = current[~local_matched]
-            else:
-                # PASS is useful for future side-effect rules; it does not
-                # remove the matched rows from later rules.
-                rule_ids[matched] = node.id
-                reason_codes[matched] = node.reason_code or "RULE_PASS"
+        return current
 
     process(None, np.arange(len(frame), dtype=int))
     summary = _summary(actions, target, config.manual_resolution)
@@ -281,9 +309,7 @@ def evaluate_policy(
     decision_counter = Counter(actions.tolist())
     decision_counts = {str(key): int(value) for key, value in decision_counter.items()}
     chart_nodes = [
-        row
-        for row in metrics.values()
-        if row["action"] in (PolicyAction.REJECT.value, PolicyAction.BLOCK.value)
+        row for row in metrics.values() if row["node_type"] == PolicyNodeType.BLOCK.value
     ]
     chart_nodes.sort(key=lambda row: (row["order"], row["node_id"]))
     cumulative_bad = 0
@@ -306,7 +332,7 @@ def evaluate_policy(
         grouped = frame.assign(
             _accepted=np.isin(
                 actions,
-                [PolicyAction.ACCEPT.value, PolicyAction.PASS.value, "root"],
+                [PolicyAction.ACCEPT.value, "root"],
             ),
             _bad=target,
         ).groupby("vintage_month", observed=True)
@@ -346,7 +372,7 @@ def evaluate_policy(
         "start_date": str(frame["application_date"].min()) if "application_date" in frame else "",
         "end_date": str(frame["application_date"].max()) if "application_date" in frame else "",
     }
-    return BacktestResult(
+    result = BacktestResult(
         summary=summary,
         node_metrics=[metrics[node.id] for node in plan.ordered if node.id in metrics],
         tree=tree,
@@ -355,3 +381,21 @@ def evaluate_policy(
         sample=sample_info,
         decision_counts=decision_counts,
     )
+    decision_frame = frame.assign(
+        _decision=actions,
+        _rule_id=rule_ids,
+        _reason_code=reason_codes,
+        _target=target,
+    )
+    return result, decision_frame
+
+
+def evaluate_policy(
+    policy: PolicySpec | dict[str, Any],
+    sample: pd.DataFrame,
+    config: BacktestConfig | None = None,
+    columns: set[str] | None = None,
+) -> BacktestResult:
+    """Execute a policy and return its stable read model."""
+    result, _ = evaluate_policy_with_decisions(policy, sample, config, columns)
+    return result

@@ -9,35 +9,50 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from riskflow.adapters.data.sqlite_sample import SqliteSampleService
 from riskflow.adapters.persistence.audit_store import AuditStore
 from riskflow.adapters.persistence.dataset_store import DatasetStore
 from riskflow.adapters.persistence.identity_store import IdentityStore
+from riskflow.adapters.persistence.report_store import ReportStore
 from riskflow.adapters.persistence.rule_store import RuleStore
 from riskflow.adapters.persistence.sqlite_store import SqliteAppStore
 from riskflow.adapters.persistence.strategy_store import StrategyStore
+from riskflow.adapters.persistence.team_store import TeamStore
 from riskflow.agent import AgentService
 from riskflow.agent.llm import OpenAICompatiblePlanner
 from riskflow.application.access_policy import can_view
+from riskflow.application.analytics_service import AnalyticsService
 from riskflow.application.auth_service import AuthService
 from riskflow.application.backtest_service import BacktestService
+from riskflow.application.comparison_service import ComparisonService
 from riskflow.application.dataset_registry import DatasetRegistry
 from riskflow.application.dataset_service import DatasetService
+from riskflow.application.governance_service import GovernanceService
+from riskflow.application.report_center_service import ReportCenterService
 from riskflow.application.report_service import build_report_html
+from riskflow.application.rule_impact_service import RuleImpactService
 from riskflow.application.rule_service import RuleService
 from riskflow.application.store import RevisionConflict
 from riskflow.application.strategy_service import StrategyService
+from riskflow.application.team_service import TeamService
 from riskflow.application.user_service import UserService
-from riskflow.domain.policy import PolicySpec
+from riskflow.domain.policy import PolicySpec, normalize_node_type
 from riskflow.engine.compiler import compile_policy
-from riskflow.interfaces.api.dependencies import require_ready_user, resolve_request_user
+from riskflow.interfaces.api.dependencies import (
+    require_admin,
+    require_ready_user,
+    resolve_request_user,
+)
+from riskflow.interfaces.api.routes.approvals import router as approvals_router
 from riskflow.interfaces.api.routes.auth import router as auth_router
 from riskflow.interfaces.api.routes.datasets import router as datasets_router
+from riskflow.interfaces.api.routes.reports import router as reports_router
 from riskflow.interfaces.api.routes.rules import draft_router as rules_draft_router
 from riskflow.interfaces.api.routes.rules import router as rules_router
 from riskflow.interfaces.api.routes.strategies import router as strategies_router
+from riskflow.interfaces.api.routes.teams import router as teams_router
 from riskflow.interfaces.api.routes.users import router as users_router
 from riskflow.worker import BacktestWorker
 
@@ -53,14 +68,33 @@ class RuleNodeDTO(BaseModel):
 
     id: str
     parent_id: str | None = None
+    next_id: str | None = None
     order: int = 0
-    action: Literal["accept", "reject", "block", "manual", "pass"] = "reject"
+    node_type: Literal["accept", "block", "manual", "branch"] = "block"
     tag: str = ""
     condition: dict[str, Any] = Field(default_factory=dict)
     expr: str | None = None
     reason_code: str = ""
     owner: str = ""
     note: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_legacy_type(cls, value: Any) -> Any:
+        """Map legacy action/node_type pairs to one canonical node type."""
+        if not isinstance(value, dict):
+            return value
+        payload = dict(value)
+        try:
+            payload["node_type"] = normalize_node_type(
+                payload.get("node_type"),
+                payload.get("action", payload.get("type")),
+            ).value
+        except ValueError:
+            return payload
+        payload.pop("action", None)
+        payload.pop("type", None)
+        return payload
 
 
 class DraftUpdateDTO(BaseModel):
@@ -108,7 +142,7 @@ class ProposalApplyDTO(BaseModel):
 class ApprovalDTO(BaseModel):
     """Explicit review decision for a completed backtest."""
 
-    reviewer: str
+    reviewer: str = ""
     decision: Literal["approved", "rejected"] = "approved"
     comment: str = ""
 
@@ -126,6 +160,8 @@ class AppContext:
     def __init__(self, app_db: str | Path, sample_db: str | Path) -> None:
         self.store = SqliteAppStore(app_db)
         self.identity = IdentityStore(app_db)
+        self.team_store = TeamStore(app_db)
+        self.teams = TeamService(self.team_store, self.identity)
         self.auth = AuthService(self.identity)
         self.audit = AuditStore(app_db)
         self.users = UserService(self.identity, self.audit)
@@ -138,6 +174,7 @@ class AppContext:
         self.store.assign_ownerless_resources(admin_user["id"])
         self.samples = SqliteSampleService(sample_db)
         self.dataset_store = DatasetStore(app_db)
+        self.report_store = ReportStore(app_db)
         self.datasets = DatasetService(
             self.dataset_store,
             self.audit,
@@ -147,8 +184,17 @@ class AppContext:
         self.dataset_registry = DatasetRegistry(self.dataset_store)
         self.rule_store = RuleStore(app_db)
         self.rules = RuleService(self.rule_store, self.store, self.audit)
+        self.rule_impact = RuleImpactService(self.rule_store, self.store, self.dataset_registry)
         self.strategy_store = StrategyStore(app_db)
         self.strategies = StrategyService(self.strategy_store, self.store, self.audit)
+        self.comparison = ComparisonService(self.strategy_store, self.dataset_registry)
+        self.analytics = AnalyticsService(self.strategy_store, self.dataset_registry)
+        self.report_center = ReportCenterService(
+            self.report_store,
+            self.store,
+            self.strategy_store,
+            self.dataset_store,
+        )
         self.worker = BacktestWorker()
         self.backtests = BacktestService(
             self.store,
@@ -157,6 +203,11 @@ class AppContext:
             self.strategy_store,
         )
         self.backtests.recover_pending()
+        self.governance = GovernanceService(
+            self.strategy_store,
+            self.backtests,
+            self.audit,
+        )
         self.agent = AgentService(
             self.store,
             self.samples,
@@ -261,8 +312,11 @@ def create_app(
 
     app.include_router(auth_router)
     app.include_router(users_router)
+    app.include_router(teams_router)
+    app.include_router(approvals_router)
     app.include_router(datasets_router)
     app.include_router(rules_router)
+    app.include_router(reports_router)
     app.include_router(rules_draft_router)
     app.include_router(strategies_router)
 
@@ -272,6 +326,37 @@ def create_app(
         return {
             "status": "ok",
             "sample_exists": context.samples.db_path.exists(),
+        }
+
+    @app.get("/api/v1/monitoring/summary")
+    def monitoring_summary(
+        _: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        """Return operational counters without exposing customer-level data."""
+        runs = context.store.list_runs()
+        return {
+            "status": "ok",
+            "counts": {
+                "users": len(context.identity.list_users()),
+                "teams": len(context.team_store.list_all()),
+                "rules": len(context.rule_store.list_all()),
+                "strategies": len(context.strategy_store.list_all()),
+                "datasets": len(
+                    [item for item in context.dataset_store.list_all() if not item["deleted_at"]]
+                ),
+                "reports": len(context.report_store.list_all()),
+                "runs": len(runs),
+                "queued_runs": sum(item["status"] in {"QUEUED", "RUNNING"} for item in runs),
+                "failed_runs": sum(item["status"] == "FAILED" for item in runs),
+            },
+            "storage": {
+                "app_db_bytes": Path(app_db).stat().st_size if Path(app_db).exists() else 0,
+                "sample_db_bytes": (
+                    context.samples.db_path.stat().st_size
+                    if context.samples.db_path.exists()
+                    else 0
+                ),
+            },
         }
 
     @app.get("/api/v1/samples")
@@ -326,8 +411,11 @@ def create_app(
         user: dict[str, Any] = Depends(require_ready_user),
     ) -> dict[str, Any]:
         """Create a new mutable draft."""
-        spec = _draft_spec(payload)
-        return context.store.create_draft(spec, owner_user_id=user["id"]).to_dict()
+        try:
+            spec = _draft_spec(payload)
+            return context.store.create_draft(spec, owner_user_id=user["id"]).to_dict()
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
 
     @app.get("/api/v1/policy-drafts/{draft_id}")
     def get_draft(
@@ -359,6 +447,8 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(error)) from error
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @app.post("/api/v1/policy-drafts/{draft_id}/validate")
     def validate_draft(
@@ -435,6 +525,8 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(error)) from error
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @app.get("/api/v1/backtests/{run_id}")
     def get_run(
@@ -520,15 +612,17 @@ def create_app(
         """Record an explicit review decision, separate from Agent output."""
         try:
             run = _run_for_user(context, user, run_id)
+            if user["role"] != "admin" and run.get("owner_user_id") != user["id"]:
+                raise HTTPException(status_code=403, detail="Only the run owner can approve it")
             if run["status"] != "COMPLETED":
                 raise HTTPException(status_code=409, detail="Run is not completed")
-            if not payload.reviewer.strip():
-                raise HTTPException(status_code=400, detail="reviewer is required")
             approval = context.store.create_approval(
                 run_id,
-                payload.reviewer.strip(),
+                user["display_name"],
                 payload.decision,
                 payload.comment.strip(),
+                reviewer_user_id=user["id"],
+                strategy_version_id=run.get("strategy_version_id"),
             )
             draft = context.store.get_draft(run["draft_id"])
             if payload.decision == "approved" and draft.revision == run["revision"]:
@@ -621,6 +715,21 @@ def create_app(
                 "draft": result["draft"].to_dict(),
                 "run": result.get("run"),
             }
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ValueError, RevisionConflict) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.post("/api/v1/agent/proposals/{proposal_id}/impact")
+    def proposal_impact(
+        proposal_id: str,
+        user: dict[str, Any] = Depends(require_ready_user),
+    ) -> dict[str, Any]:
+        """Preview a proposal's summary impact without applying it."""
+        try:
+            proposal = context.store.get_proposal(proposal_id)
+            _session_for_user(context, user, proposal.session_id)
+            return context.agent.estimate_proposal(proposal_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except (ValueError, RevisionConflict) as error:

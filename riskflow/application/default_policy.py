@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from riskflow.domain.policy import PolicyAction, PolicySpec, RuleNode
+from riskflow.domain.policy import PolicyNodeType, PolicySpec, RuleNode
 
 
 def default_policy() -> PolicySpec:
@@ -16,7 +16,7 @@ def default_policy() -> PolicySpec:
                 id="n_blacklist",
                 parent_id=None,
                 order=10,
-                action=PolicyAction.BLOCK,
+                node_type=PolicyNodeType.BLOCK,
                 tag="黑名单阻断",
                 condition={
                     "field": "fraud_blacklist_flag",
@@ -31,7 +31,7 @@ def default_policy() -> PolicySpec:
                 id="n_delinquency",
                 parent_id=None,
                 order=20,
-                action=PolicyAction.REJECT,
+                node_type=PolicyNodeType.BLOCK,
                 tag="历史逾期拦截",
                 condition={
                     "field": "pboc_30dpd_count_12m",
@@ -46,7 +46,7 @@ def default_policy() -> PolicySpec:
                 id="n_low_score",
                 parent_id=None,
                 order=30,
-                action=PolicyAction.REJECT,
+                node_type=PolicyNodeType.BLOCK,
                 tag="低征信评分拦截",
                 condition={
                     "field": "pboc_credit_score",
@@ -61,7 +61,7 @@ def default_policy() -> PolicySpec:
                 id="n_high_query",
                 parent_id=None,
                 order=40,
-                action=PolicyAction.REJECT,
+                node_type=PolicyNodeType.BLOCK,
                 tag="高频查询拦截",
                 condition={
                     "field": "pboc_query_count_3m",
@@ -76,7 +76,7 @@ def default_policy() -> PolicySpec:
                 id="n_high_utilization",
                 parent_id=None,
                 order=50,
-                action=PolicyAction.REJECT,
+                node_type=PolicyNodeType.BLOCK,
                 tag="高额度使用率拦截",
                 condition={
                     "field": "credit_card_utilization",
@@ -91,22 +91,22 @@ def default_policy() -> PolicySpec:
                 id="n_high_dti",
                 parent_id=None,
                 order=60,
-                action=PolicyAction.MANUAL,
-                tag="高负债收入比转人工",
+                node_type=PolicyNodeType.BLOCK,
+                tag="高负债收入比阻断",
                 condition={
                     "field": "debt_service_ratio",
                     "operator": "gt",
                     "value": 0.45,
                 },
-                reason_code="R_MANUAL_DTI",
+                reason_code="R_HIGH_DTI",
                 owner="策略",
-                note="偿债压力偏高，进入人工复核。",
+                note="偿债压力偏高，直接阻断。",
             ),
             RuleNode(
                 id="n_stable_income",
                 parent_id=None,
                 order=70,
-                action=PolicyAction.ACCEPT,
+                node_type=PolicyNodeType.ACCEPT,
                 tag="稳定收入通过",
                 condition={
                     "field": "income_stability_score",

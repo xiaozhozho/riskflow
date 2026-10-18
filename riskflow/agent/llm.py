@@ -81,7 +81,8 @@ class OpenAICompatiblePlanner:
             '输出格式为 {"operations": [...], "reply": "..."}。'
             "operations 只允许 add_node、update_node、move_node、delete_node、reorder_nodes。"
             'add_node 必须是 {"op":"add_node","node":{...}}，node 必须包含 '
-            "id（临时字符串）、parent_id、order、action、tag、condition、reason_code。"
+            "id（临时字符串）、parent_id、order、node_type、tag、condition、reason_code。"
+            "node_type 只能是 accept、block、manual、branch；accept/manual 不得有子节点。"
             "condition 只允许 all/any/not 或 {field,operator,value}，operator 只能是 "
             "eq,ne,lt,le,gt,ge,in,not_in,between,is_null,not_null,contains。"
             "不得修改已审批版本，不得生成 SQL、Python 或 JavaScript。"

@@ -16,8 +16,10 @@ from riskflow.application.backtest_service import BacktestService
 from riskflow.application.dataset_registry import DatasetRegistry
 from riskflow.application.sample_service import SampleService
 from riskflow.application.store import AppStore, RevisionConflict
-from riskflow.domain.policy import PolicySpec
+from riskflow.domain.backtest import BacktestConfig
+from riskflow.domain.policy import PolicySpec, normalize_node_type, suggest_node_order
 from riskflow.engine.compiler import compile_policy
+from riskflow.engine.executor import evaluate_policy
 
 
 class AgentService:
@@ -326,6 +328,39 @@ class AgentService:
             "run": run,
         }
 
+    def estimate_proposal(self, proposal_id: str) -> dict[str, Any]:
+        """Evaluate a pending proposal in memory without mutating its draft."""
+        proposal = self.store.get_proposal(proposal_id)
+        if proposal.status != "pending":
+            raise ValueError(f"Proposal {proposal_id} is already {proposal.status}.")
+        draft = self.store.get_draft(proposal.draft_id)
+        if draft.revision != proposal.base_revision:
+            raise RevisionConflict(
+                f"Proposal is stale: base revision {proposal.base_revision}, "
+                f"draft revision {draft.revision}."
+            )
+        session = self.store.get_session(proposal.session_id)
+        dataset_id = session.get("dataset_id") or "risk_test_wide"
+        reader = self._reader(dataset_id)
+        frame = reader.load_frame()
+        candidate_spec = self._apply_operations(draft.spec, proposal.operations)
+        columns = set(frame.columns)
+        config = BacktestConfig(split="all", manual_resolution="separate")
+        base = evaluate_policy(draft.spec, frame, config, columns=columns)
+        candidate = evaluate_policy(candidate_spec, frame, config, columns=columns)
+        metrics = ("approval_rate", "bad_capture", "remaining_bad_rate", "risk_reduction")
+        return {
+            "proposal_id": proposal_id,
+            "draft_id": draft.id,
+            "revision": draft.revision,
+            "dataset_id": dataset_id,
+            "base_summary": base.summary,
+            "candidate_summary": candidate.summary,
+            "delta": {
+                metric: candidate.summary[metric] - base.summary[metric] for metric in metrics
+            },
+        }
+
     def _reader(self, dataset_id: str) -> Any:
         if self.datasets is not None:
             return self.datasets.reader_for_execution(dataset_id)
@@ -344,6 +379,17 @@ class AgentService:
                 node = operation["node"]
                 if any(item["id"] == node["id"] for item in nodes):
                     raise ValueError(f"Node ID already exists: {node['id']}")
+                current = PolicySpec.from_dict({**spec.to_dict(), "nodes": nodes})
+                node_type = normalize_node_type(
+                    node.get("node_type"),
+                    node.get("action"),
+                )
+                node["order"] = suggest_node_order(
+                    current.nodes,
+                    node.get("parent_id"),
+                    node_type,
+                    int(node.get("order", 0)),
+                )
                 nodes.append(node)
             elif op == "update_node":
                 node_id = operation["node_id"]

@@ -5,10 +5,12 @@ from .governance import ApprovalRecord, PolicyStatus
 from .policy import (
     PolicyAction,
     PolicyDraft,
+    PolicyNodeType,
     PolicyProposal,
     PolicySpec,
     RuleNode,
     ValidationIssue,
+    normalize_node_type,
 )
 from .sample import SampleSpec
 
@@ -19,9 +21,11 @@ __all__ = [
     "PolicyStatus",
     "PolicyAction",
     "PolicyDraft",
+    "PolicyNodeType",
     "PolicyProposal",
     "PolicySpec",
     "RuleNode",
     "SampleSpec",
     "ValidationIssue",
+    "normalize_node_type",
 ]

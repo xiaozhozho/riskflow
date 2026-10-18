@@ -205,15 +205,101 @@ CREATE INDEX IF NOT EXISTS idx_datasets_owner_visibility
     ON datasets(owner_user_id, visibility);
 """
 
+VERSION_3_SQL = """
+CREATE TABLE IF NOT EXISTS version_approvals (
+    id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    version_hash TEXT NOT NULL,
+    reviewer_user_id TEXT NOT NULL,
+    reviewer_name TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('approved', 'rejected')),
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_version_approvals_version
+    ON version_approvals(version_id, created_at);
+"""
+
+VERSION_4_SQL = """
+CREATE TABLE IF NOT EXISTS report_snapshots (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    strategy_id TEXT,
+    strategy_version_id TEXT,
+    title TEXT NOT NULL,
+    template TEXT NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'private',
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS report_comments (
+    id TEXT PRIMARY KEY,
+    report_id TEXT NOT NULL REFERENCES report_snapshots(id),
+    user_id TEXT NOT NULL,
+    user_name TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS report_schedules (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    report_id TEXT NOT NULL REFERENCES report_snapshots(id),
+    name TEXT NOT NULL,
+    cadence TEXT NOT NULL,
+    recipients_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_generated_at TEXT,
+    next_run_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reports_owner_visibility
+    ON report_snapshots(owner_user_id, visibility);
+CREATE INDEX IF NOT EXISTS idx_report_comments_report
+    ON report_comments(report_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_report_schedules_owner
+    ON report_schedules(owner_user_id, enabled);
+"""
+
+VERSION_5_SQL = """
+CREATE TABLE IF NOT EXISTS teams (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS team_members (
+    team_id TEXT NOT NULL REFERENCES teams(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    member_role TEXT NOT NULL DEFAULT 'member',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(team_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, EXISTING_SCHEMA_SQL),
     (2, VERSION_2_SQL),
+    (3, VERSION_3_SQL),
+    (4, VERSION_4_SQL),
+    (5, VERSION_5_SQL),
 ]
 
 TARGET_VERSION = max(version for version, _ in MIGRATIONS)
 
 EXTRA_COLUMNS: dict[str, dict[str, str]] = {
     "policy_drafts": {"owner_user_id": "TEXT"},
+    "users": {
+        "can_review": "INTEGER NOT NULL DEFAULT 0",
+        "can_view_sensitive": "INTEGER NOT NULL DEFAULT 0",
+    },
     "agent_sessions": {
         "owner_user_id": "TEXT",
         "dataset_id": "TEXT",
@@ -225,6 +311,33 @@ EXTRA_COLUMNS: dict[str, dict[str, str]] = {
         "dataset_id": "TEXT",
         "triggered_by_name": "TEXT",
     },
+    "approvals": {
+        "reviewer_user_id": "TEXT",
+        "strategy_version_id": "TEXT",
+    },
+    "strategy_versions": {
+        "review_status": "TEXT NOT NULL DEFAULT 'draft'",
+        "submitted_at": "TEXT",
+        "submitted_by_user_id": "TEXT",
+        "approved_at": "TEXT",
+        "approved_by_user_id": "TEXT",
+        "approved_by_name": "TEXT",
+        "approval_comment": "TEXT NOT NULL DEFAULT ''",
+    },
+    "datasets": {
+        "label_spec_json": "TEXT NOT NULL DEFAULT '{}'",
+        "field_mapping_json": "TEXT NOT NULL DEFAULT '{}'",
+        "sensitive_columns_json": "TEXT NOT NULL DEFAULT '[]'",
+        "contract_status": "TEXT NOT NULL DEFAULT 'draft'",
+        "contract_confirmed_at": "TEXT",
+        "contract_confirmed_by_user_id": "TEXT",
+        "auto_generated_json": "TEXT NOT NULL DEFAULT '[]'",
+        "data_version": "INTEGER NOT NULL DEFAULT 1",
+        "team_id": "TEXT",
+    },
+    "rule_library": {"team_id": "TEXT"},
+    "strategies": {"team_id": "TEXT"},
+    "report_snapshots": {"team_id": "TEXT"},
 }
 
 
@@ -295,6 +408,11 @@ def apply_migrations(path: str | Path) -> int:
                 ON backtest_runs(strategy_version_id, completed_at);
             CREATE INDEX IF NOT EXISTS idx_runs_dataset
                 ON backtest_runs(dataset_id, completed_at);
+            UPDATE users SET can_review = 1 WHERE role = 'admin';
+            UPDATE users SET can_view_sensitive = 1 WHERE role = 'admin';
+            UPDATE datasets
+            SET contract_status = 'confirmed'
+            WHERE status = 'ready' AND contract_status = 'draft';
             """)
         conn.execute(f"PRAGMA user_version={TARGET_VERSION}")
         conn.commit()
